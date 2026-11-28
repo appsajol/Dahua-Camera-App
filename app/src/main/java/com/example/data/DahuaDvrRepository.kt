@@ -217,6 +217,18 @@ class DahuaDvrRepository {
         channel: Int,
         enabled: Boolean,
         appContext: Context? = null
+    ): Boolean = setCameraLightMode(
+        session = session,
+        channel = channel,
+        mode = if (enabled) CameraLightMode.WHITE_LED_ON else CameraLightMode.IR_NIGHT_VISION,
+        appContext = appContext
+    )
+
+    suspend fun setCameraLightMode(
+        session: DvrSession,
+        channel: Int,
+        mode: CameraLightMode,
+        appContext: Context? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (session.config.host.isBlank()) return@withContext false
         val client = createAuthenticatedHttpClient(session.config, appContext)
@@ -224,11 +236,11 @@ class DahuaDvrRepository {
             .connectTimeout(2500, TimeUnit.MILLISECONDS)
             .readTimeout(3000, TimeUnit.MILLISECONDS)
             .build()
-        DahuaLightController.setCameraLight(
+        DahuaLightController.setCameraLightMode(
             client = client,
             config = session.config,
             channel = channel,
-            enabled = enabled
+            mode = mode
         )
     }
 

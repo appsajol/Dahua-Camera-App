@@ -26,6 +26,20 @@ object DahuaLightController {
         channel: Int,
         enabled: Boolean
     ): Boolean {
+        return setCameraLightMode(
+            client = client,
+            config = config,
+            channel = channel,
+            mode = if (enabled) CameraLightMode.WHITE_LED_ON else CameraLightMode.IR_NIGHT_VISION
+        )
+    }
+
+    fun setCameraLightMode(
+        client: OkHttpClient,
+        config: DvrConnectionConfig,
+        channel: Int,
+        mode: CameraLightMode
+    ): Boolean {
         val baseUrl = config.buildHttpBaseUrl()
 
         // 1. Dynamic CGI getConfig probe -> exact setConfig matching this DVR's schema
@@ -37,7 +51,7 @@ object DahuaLightController {
                 configName = configName,
                 rawBody = rawConfig,
                 channel = channel,
-                enabled = enabled
+                mode = mode
             )
             for (url in dynamicUrls) {
                 if (executeGet(client, url) != null) {
@@ -47,7 +61,7 @@ object DahuaLightController {
         }
 
         // 2. Direct CGI fallbacks (coaxControlIO + common Lighting / DayNight profiles)
-        for (url in buildStaticLightUrls(baseUrl, channel, enabled)) {
+        for (url in buildStaticLightUrls(baseUrl, channel, mode)) {
             if (executeGet(client, url) != null) {
                 return true
             }
@@ -60,7 +74,7 @@ object DahuaLightController {
             username = config.username,
             password = config.password,
             channel = channel,
-            enabled = enabled
+            mode = mode
         )
     }
 
@@ -70,6 +84,20 @@ object DahuaLightController {
         rawBody: String,
         channel: Int,
         enabled: Boolean
+    ): List<String> = buildDynamicSetConfigUrls(
+        baseUrl = baseUrl,
+        configName = configName,
+        rawBody = rawBody,
+        channel = channel,
+        mode = if (enabled) CameraLightMode.WHITE_LED_ON else CameraLightMode.IR_NIGHT_VISION
+    )
+
+    internal fun buildDynamicSetConfigUrls(
+        baseUrl: String,
+        configName: String,
+        rawBody: String,
+        channel: Int,
+        mode: CameraLightMode
     ): List<String> {
         val zeroBased = (channel - 1).coerceAtLeast(0)
         // Match lines like table.Lighting_V2[0][1][0].LightType=Infrared
@@ -101,7 +129,12 @@ object DahuaLightController {
         val hasMiddleLight = prefixProps.values.any { props -> props.any { it.contains("MiddleLight") } }
 
         if (configName.equals("VideoInDayNight", ignoreCase = true) && hasMode) {
-            val modes = if (enabled) listOf("Color", "WhiteLight") else listOf("BlackWhite", "Infrared", "Auto")
+            val modes = when (mode) {
+                CameraLightMode.WHITE_LED_ON -> listOf("Color", "WhiteLight")
+                CameraLightMode.IR_NIGHT_VISION -> listOf("BlackWhite", "Infrared")
+                CameraLightMode.AUTO -> listOf("Auto")
+                CameraLightMode.OFF -> listOf("Color", "Off")
+            }
             modes.forEach { modeVal ->
                 buildBatchUrl { path, props ->
                     if ("Mode" in props) listOf("$path.Mode=$modeVal") else emptyList()
@@ -110,34 +143,61 @@ object DahuaLightController {
         }
 
         if (hasLightType) {
-            val targetLightType = if (enabled) "WhiteLight" else "Infrared"
-            val targetModes = if (enabled) listOf("Manual", "ForceOn", "Auto") else listOf("Auto", "Off", "Manual")
+            val lightTypes = when (mode) {
+                CameraLightMode.WHITE_LED_ON -> listOf("WhiteLight")
+                CameraLightMode.IR_NIGHT_VISION -> listOf("Infrared")
+                CameraLightMode.AUTO -> listOf("SmartLight", "Infrared", "Auto")
+                CameraLightMode.OFF -> listOf("Infrared")
+            }
+            val targetModes = when (mode) {
+                CameraLightMode.WHITE_LED_ON -> listOf("Manual", "ForceOn", "Auto")
+                CameraLightMode.IR_NIGHT_VISION -> listOf("Manual", "Auto", "ForceOn")
+                CameraLightMode.AUTO -> listOf("Auto")
+                CameraLightMode.OFF -> listOf("Off")
+            }
             if (hasMode) {
-                targetModes.forEach { modeVal ->
-                    buildBatchUrl { path, props ->
-                        buildList {
-                            if ("LightType" in props) add("$path.LightType=$targetLightType")
-                            if ("Mode" in props) add("$path.Mode=$modeVal")
-                            if (enabled && hasMiddleLight && props.any { it.contains("MiddleLight") }) {
-                                add("$path.MiddleLight[0].Light=100")
+                lightTypes.forEach { lightType ->
+                    targetModes.forEach { modeVal ->
+                        buildBatchUrl { path, props ->
+                            buildList {
+                                if ("LightType" in props) add("$path.LightType=$lightType")
+                                if ("Mode" in props) add("$path.Mode=$modeVal")
+                                if (hasMiddleLight && props.any { it.contains("MiddleLight") }) {
+                                    when (mode) {
+                                        CameraLightMode.WHITE_LED_ON -> add("$path.MiddleLight[0].Light=100")
+                                        CameraLightMode.OFF -> add("$path.MiddleLight[0].Light=0")
+                                        else -> {}
+                                    }
+                                }
                             }
-                        }
-                    }?.let(urls::add)
+                        }?.let(urls::add)
+                    }
                 }
             }
-            buildBatchUrl { path, props ->
-                if ("LightType" in props) listOf("$path.LightType=$targetLightType") else emptyList()
-            }?.let(urls::add)
+            lightTypes.forEach { lightType ->
+                buildBatchUrl { path, props ->
+                    if ("LightType" in props) listOf("$path.LightType=$lightType") else emptyList()
+                }?.let(urls::add)
+            }
         }
 
         if (hasMode && !configName.equals("VideoInDayNight", ignoreCase = true)) {
-            val modes = if (enabled) listOf("Manual", "ForceOn", "WhiteLight", "On") else listOf("Off", "Infrared", "Auto")
+            val modes = when (mode) {
+                CameraLightMode.WHITE_LED_ON -> listOf("Manual", "ForceOn", "WhiteLight", "On")
+                CameraLightMode.IR_NIGHT_VISION -> listOf("Manual", "Infrared", "Auto", "ForceOn")
+                CameraLightMode.AUTO -> listOf("Auto", "Smart")
+                CameraLightMode.OFF -> listOf("Off")
+            }
             modes.forEach { modeVal ->
                 buildBatchUrl { path, props ->
                     buildList {
                         if ("Mode" in props) add("$path.Mode=$modeVal")
-                        if (enabled && hasMiddleLight && props.any { it.contains("MiddleLight") }) {
-                            add("$path.MiddleLight[0].Light=100")
+                        if (hasMiddleLight && props.any { it.contains("MiddleLight") }) {
+                            when (mode) {
+                                CameraLightMode.WHITE_LED_ON -> add("$path.MiddleLight[0].Light=100")
+                                CameraLightMode.OFF -> add("$path.MiddleLight[0].Light=0")
+                                else -> {}
+                            }
                         }
                     }
                 }?.let(urls::add)
@@ -145,12 +205,18 @@ object DahuaLightController {
         }
 
         if (hasWorkMode || hasEnable) {
-            val workModes = if (enabled) listOf("Manual", "ForceOn", "WhiteLight") else listOf("Off", "Auto", "Infrared")
+            val workModes = when (mode) {
+                CameraLightMode.WHITE_LED_ON -> listOf("Manual", "ForceOn", "WhiteLight")
+                CameraLightMode.IR_NIGHT_VISION -> listOf("Infrared", "Off", "Manual")
+                CameraLightMode.AUTO -> listOf("Auto")
+                CameraLightMode.OFF -> listOf("Off")
+            }
+            val enableVal = if (mode == CameraLightMode.OFF) "false" else "true"
             workModes.forEach { wm ->
                 buildBatchUrl { path, props ->
                     buildList {
                         if ("WorkMode" in props) add("$path.WorkMode=$wm")
-                        if ("Enable" in props) add("$path.Enable=${if (enabled) "true" else "false"}")
+                        if ("Enable" in props) add("$path.Enable=$enableVal")
                     }
                 }?.let(urls::add)
             }
@@ -159,10 +225,24 @@ object DahuaLightController {
         return urls.distinct()
     }
 
-    internal fun buildStaticLightUrls(baseUrl: String, channel: Int, enabled: Boolean): List<String> {
+    internal fun buildStaticLightUrls(
+        baseUrl: String,
+        channel: Int,
+        enabled: Boolean
+    ): List<String> = buildStaticLightUrls(
+        baseUrl = baseUrl,
+        channel = channel,
+        mode = if (enabled) CameraLightMode.WHITE_LED_ON else CameraLightMode.IR_NIGHT_VISION
+    )
+
+    internal fun buildStaticLightUrls(
+        baseUrl: String,
+        channel: Int,
+        mode: CameraLightMode
+    ): List<String> {
         val zeroBased = (channel - 1).coerceAtLeast(0)
-        return if (enabled) {
-            listOf(
+        return when (mode) {
+            CameraLightMode.WHITE_LED_ON -> listOf(
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=1",
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=1",
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=2&info[0].IO=1",
@@ -173,17 +253,35 @@ object DahuaLightController {
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&VideoInDayNight[$zeroBased][0].Mode=Color&VideoInDayNight[$zeroBased][1].Mode=Color",
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&WhiteLight[$zeroBased].WorkMode=Manual"
             )
-        } else {
-            listOf(
+
+            CameraLightMode.IR_NIGHT_VISION -> listOf(
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=2",
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=0",
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=2",
                 "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=2&info[0].IO=2",
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].LightType=Infrared&Lighting_V2[$zeroBased][0][0].Mode=Auto&Lighting_V2[$zeroBased][1][0].LightType=Infrared&Lighting_V2[$zeroBased][1][0].Mode=Auto&Lighting_V2[$zeroBased][2][0].LightType=Infrared&Lighting_V2[$zeroBased][2][0].Mode=Auto",
-                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].Mode=Off&Lighting_V2[$zeroBased][1][0].Mode=Off",
-                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Off&Lighting[$zeroBased][1].Mode=Off&Lighting[$zeroBased][2].Mode=Off",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].LightType=Infrared&Lighting_V2[$zeroBased][0][0].Mode=Manual&Lighting_V2[$zeroBased][1][0].LightType=Infrared&Lighting_V2[$zeroBased][1][0].Mode=Manual",
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&VideoInDayNight[$zeroBased][0].Mode=BlackWhite&VideoInDayNight[$zeroBased][1].Mode=BlackWhite",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Off&Lighting[$zeroBased][1].Mode=Off&Lighting[$zeroBased][2].Mode=Off",
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&WhiteLight[$zeroBased].WorkMode=Off"
+            )
+
+            CameraLightMode.AUTO -> listOf(
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].LightType=SmartLight&Lighting_V2[$zeroBased][0][0].Mode=Auto&Lighting_V2[$zeroBased][1][0].LightType=SmartLight&Lighting_V2[$zeroBased][1][0].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].LightType=Infrared&Lighting_V2[$zeroBased][0][0].Mode=Auto&Lighting_V2[$zeroBased][1][0].LightType=Infrared&Lighting_V2[$zeroBased][1][0].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Auto&Lighting[$zeroBased][1].Mode=Auto&Lighting[$zeroBased][2].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&VideoInDayNight[$zeroBased][0].Mode=Auto&VideoInDayNight[$zeroBased][1].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&WhiteLight[$zeroBased].WorkMode=Auto",
+                "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=0"
+            )
+
+            CameraLightMode.OFF -> listOf(
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].Mode=Off&Lighting_V2[$zeroBased][1][0].Mode=Off&Lighting_V2[$zeroBased][2][0].Mode=Off",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Off&Lighting[$zeroBased][1].Mode=Off&Lighting[$zeroBased][2].Mode=Off",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&VideoInDayNight[$zeroBased][0].Mode=Color&VideoInDayNight[$zeroBased][1].Mode=Color",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&WhiteLight[$zeroBased].WorkMode=Off",
+                "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=2",
+                "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=0"
             )
         }
     }
@@ -194,7 +292,7 @@ object DahuaLightController {
         username: String,
         password: String,
         channel: Int,
-        enabled: Boolean
+        mode: CameraLightMode
     ): Boolean {
         val loginUrl = "$baseUrl/RPC2_Login"
         val rpcUrl = "$baseUrl/RPC2"
@@ -234,26 +332,32 @@ object DahuaLightController {
             val zeroBased = (channel - 1).coerceAtLeast(0)
             var requestId = 3
 
-            // 1) Try RPC2 coaxControlIO.control (Type 1 = White Light, IO 1 = ON / 2 = OFF)
-            val ioCandidates = if (enabled) listOf(1) else listOf(2, 0)
-            val chCandidates = listOf(zeroBased, channel)
-            for (ch in chCandidates) {
-                for (io in ioCandidates) {
-                    val coaxReq = JSONObject().apply {
-                        put("method", "coaxControlIO.control")
-                        put("params", JSONObject().apply {
-                            put("channel", ch)
-                            put("info", JSONArray().put(JSONObject().apply {
-                                put("Type", 1)
-                                put("IO", io)
-                            }))
-                        })
-                        put("id", requestId++)
-                        put("session", sessionId)
-                    }
-                    val coaxResp = executePostJson(client, rpcUrl, coaxReq)
-                    if (coaxResp?.optBoolean("result", false) == true) {
-                        return true
+            // 1) Try RPC2 coaxControlIO.control for direct ON/OFF/IR commands
+            if (mode != CameraLightMode.AUTO) {
+                val ioCandidates = when (mode) {
+                    CameraLightMode.WHITE_LED_ON -> listOf(1)
+                    CameraLightMode.IR_NIGHT_VISION, CameraLightMode.OFF -> listOf(2, 0)
+                    CameraLightMode.AUTO -> emptyList()
+                }
+                val chCandidates = listOf(zeroBased, channel)
+                for (ch in chCandidates) {
+                    for (io in ioCandidates) {
+                        val coaxReq = JSONObject().apply {
+                            put("method", "coaxControlIO.control")
+                            put("params", JSONObject().apply {
+                                put("channel", ch)
+                                put("info", JSONArray().put(JSONObject().apply {
+                                    put("Type", 1)
+                                    put("IO", io)
+                                }))
+                            })
+                            put("id", requestId++)
+                            put("session", sessionId)
+                        }
+                        val coaxResp = executePostJson(client, rpcUrl, coaxReq)
+                        if (coaxResp?.optBoolean("result", false) == true && mode == CameraLightMode.WHITE_LED_ON) {
+                            return true
+                        }
                     }
                 }
             }
@@ -272,7 +376,7 @@ object DahuaLightController {
                 if (zeroBased >= table.length()) continue
 
                 val channelNode = table.opt(zeroBased)
-                val updated = updateRpc2LightingNode(channelNode, cfgName, enabled)
+                val updated = updateRpc2LightingNode(channelNode, cfgName, mode)
                 if (updated) {
                     val setReq = JSONObject().apply {
                         put("method", "configManager.setConfig")
@@ -302,12 +406,12 @@ object DahuaLightController {
         }
     }
 
-    private fun updateRpc2LightingNode(node: Any?, configName: String, enabled: Boolean): Boolean {
+    private fun updateRpc2LightingNode(node: Any?, configName: String, mode: CameraLightMode): Boolean {
         return when (node) {
             is JSONArray -> {
                 var modified = false
                 for (i in 0 until node.length()) {
-                    if (updateRpc2LightingNode(node.opt(i), configName, enabled)) {
+                    if (updateRpc2LightingNode(node.opt(i), configName, mode)) {
                         modified = true
                     }
                 }
@@ -316,15 +420,31 @@ object DahuaLightController {
             is JSONObject -> {
                 var modified = false
                 if (configName == "VideoInDayNight" && node.has("Mode")) {
-                    node.put("Mode", if (enabled) "Color" else "BlackWhite")
+                    val dayNightMode = when (mode) {
+                        CameraLightMode.WHITE_LED_ON, CameraLightMode.OFF -> "Color"
+                        CameraLightMode.IR_NIGHT_VISION -> "BlackWhite"
+                        CameraLightMode.AUTO -> "Auto"
+                    }
+                    node.put("Mode", dayNightMode)
                     modified = true
                 } else {
                     if (node.has("LightType")) {
-                        node.put("LightType", if (enabled) "WhiteLight" else "Infrared")
+                        val lightType = when (mode) {
+                            CameraLightMode.WHITE_LED_ON -> "WhiteLight"
+                            CameraLightMode.IR_NIGHT_VISION, CameraLightMode.OFF -> "Infrared"
+                            CameraLightMode.AUTO -> "SmartLight"
+                        }
+                        node.put("LightType", lightType)
                         modified = true
                     }
                     if (node.has("Mode")) {
-                        node.put("Mode", if (enabled) "Manual" else if (node.has("LightType")) "Auto" else "Off")
+                        val targetMode = when (mode) {
+                            CameraLightMode.WHITE_LED_ON -> "Manual"
+                            CameraLightMode.IR_NIGHT_VISION -> if (node.has("LightType")) "Manual" else "Auto"
+                            CameraLightMode.AUTO -> "Auto"
+                            CameraLightMode.OFF -> "Off"
+                        }
+                        node.put("Mode", targetMode)
                         modified = true
                     }
                 }

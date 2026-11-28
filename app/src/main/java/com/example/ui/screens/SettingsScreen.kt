@@ -62,9 +62,11 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.CameraChannel
+import com.example.data.CameraLightMode
 import com.example.ui.CredentialSaveStatus
 import com.example.ui.LoginFormState
 import com.example.ui.audio.SystemVolumeState
+import com.example.ui.components.CameraLightSettingsCard
 import com.example.ui.components.DeepVolumePanel
 import com.example.ui.components.DvrCredentialsSettingsCard
 import com.example.ui.components.EmergencyWhistleSettingsCard
@@ -89,6 +91,7 @@ fun SettingsScreen(
     isMotionMonitoringActive: Boolean,
     motionStatusMessage: String?,
     isWhistlePlaying: Boolean = false,
+    lightCommandChannels: Set<Int> = emptySet(),
     onSaveCredentials: (host: String, port: String, username: String, password: String) -> Unit,
     onClearCredentials: () -> Unit,
     onDismissCredentialStatus: () -> Unit,
@@ -104,6 +107,8 @@ fun SettingsScreen(
     onSetCameraWhistleWindow: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onApplyWhistleWindowToAll: (List<Int>, Int, Int) -> Unit = { _, _, _ -> },
     onToggleTestWhistle: () -> Unit = {},
+    onSetCameraLightMode: (Int, CameraLightMode) -> Unit = { _, _ -> },
+    onSetAllCamerasLightMode: (List<Int>, CameraLightMode) -> Unit = { _, _ -> },
     onCyclePollInterval: () -> Unit,
     onTestNotification: () -> Boolean = { false },
     onMasterVolumeChange: (Float) -> Unit,
@@ -217,6 +222,15 @@ fun SettingsScreen(
                             onSaveCredentials = onSaveCredentials,
                             onClearCredentials = onClearCredentials,
                             onDismissStatus = onDismissCredentialStatus
+                        )
+
+                        CameraLightSettingsCard(
+                            settings = settings,
+                            activeChannels = activeChannels,
+                            fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
+                            busyChannels = lightCommandChannels,
+                            onSetCameraLightMode = onSetCameraLightMode,
+                            onSetAllCamerasLightMode = onSetAllCamerasLightMode
                         )
                     }
 
@@ -339,6 +353,15 @@ fun SettingsScreen(
                         onSetCameraWhistleWindow = onSetCameraWhistleWindow,
                         onApplyWindowToAll = onApplyWhistleWindowToAll,
                         onToggleTestWhistle = onToggleTestWhistle
+                    )
+
+                    CameraLightSettingsCard(
+                        settings = settings,
+                        activeChannels = activeChannels,
+                        fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
+                        busyChannels = lightCommandChannels,
+                        onSetCameraLightMode = onSetCameraLightMode,
+                        onSetAllCamerasLightMode = onSetAllCamerasLightMode
                     )
 
                     DeepVolumePanel(

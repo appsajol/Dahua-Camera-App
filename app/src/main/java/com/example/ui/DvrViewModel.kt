@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
 import com.example.data.AddDeviceMode
 import com.example.data.AppSettings
+import com.example.data.CameraLightMode
 import com.example.data.CameraWhistleSchedule
 import com.example.data.ChannelFilterTab
 import com.example.data.ConnectionUiState
@@ -32,6 +33,9 @@ import com.example.ui.audio.EmergencyWhistlePlayer
 import com.example.ui.audio.SystemVolumeController
 import com.example.ui.audio.SystemVolumeState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -127,6 +131,9 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     private val _cameraLightOnChannels = MutableStateFlow<Set<Int>>(emptySet())
     val cameraLightOnChannels: StateFlow<Set<Int>> = _cameraLightOnChannels.asStateFlow()
 
+    private val _lightCommandChannels = MutableStateFlow<Set<Int>>(emptySet())
+    val lightCommandChannels: StateFlow<Set<Int>> = _lightCommandChannels.asStateFlow()
+
     val isMotionMonitoring: StateFlow<Boolean> = MotionMonitorBus.isMonitoring
     val motionStatusMessage: StateFlow<String?> = MotionMonitorBus.statusMessage
     val activeMotionChannels: StateFlow<Set<Int>> = MotionMonitorBus.activeMotionChannels
@@ -139,6 +146,9 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val savedSettings = preferencesStore.appSettings.first()
+            _cameraLightOnChannels.value = savedSettings.perCameraLightModes
+                .filterValues { it == CameraLightMode.WHITE_LED_ON }
+                .keys
             val last = preferencesStore.lastConfig.first()
             if (last != null && last.host.isNotBlank()) {
                 applyConfigToForm(last)
@@ -880,28 +890,104 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleCameraLight(channelNumber: Int) {
-        val session = _activeSession.value ?: return
+        val currentMode = appSettings.value.lightModeFor(channelNumber)
+        val isWhiteLedOn = channelNumber in _cameraLightOnChannels.value || currentMode == CameraLightMode.WHITE_LED_ON
+        val targetMode = if (isWhiteLedOn) CameraLightMode.IR_NIGHT_VISION else CameraLightMode.WHITE_LED_ON
+        setCameraLightMode(channelNumber, targetMode)
+    }
+
+    fun setCameraLightMode(channelNumber: Int, mode: CameraLightMode) {
         val appContext = getApplication<Application>().applicationContext
-        val targetEnabled = channelNumber !in _cameraLightOnChannels.value
+        val session = _activeSession.value
         val chLabel = "CH ${channelNumber.toString().padStart(2, '0')}"
 
         viewModelScope.launch {
-            val success = repository.setCameraLight(session, channelNumber, targetEnabled, appContext)
-            if (success) {
-                _cameraLightOnChannels.update { current ->
-                    if (targetEnabled) current + channelNumber else current - channelNumber
+            preferencesStore.updateAppSettings { current ->
+                current.copy(perCameraLightModes = current.perCameraLightModes + (channelNumber to mode))
+            }
+            _cameraLightOnChannels.update { current ->
+                if (mode == CameraLightMode.WHITE_LED_ON) current + channelNumber else current - channelNumber
+            }
+
+            if (session == null || session.config.host.isBlank()) {
+                android.widget.Toast.makeText(
+                    appContext,
+                    "$chLabel preset: ${mode.label} (connect DVR to apply)",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            _lightCommandChannels.update { it + channelNumber }
+            try {
+                val success = repository.setCameraLightMode(session, channelNumber, mode, appContext)
+                if (success) {
+                    android.widget.Toast.makeText(
+                        appContext,
+                        "$chLabel → ${mode.label}",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    android.widget.Toast.makeText(
+                        appContext,
+                        "$chLabel did not accept ${mode.shortLabel} CGI command (check HTTP port ${session.config.httpPort})",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            } finally {
+                _lightCommandChannels.update { it - channelNumber }
+            }
+        }
+    }
+
+    fun setAllCamerasLightMode(channelNumbers: List<Int>, mode: CameraLightMode) {
+        if (channelNumbers.isEmpty()) return
+        val appContext = getApplication<Application>().applicationContext
+        val session = _activeSession.value
+
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { current ->
+                val updatedMap = current.perCameraLightModes.toMutableMap()
+                channelNumbers.forEach { ch -> updatedMap[ch] = mode }
+                current.copy(perCameraLightModes = updatedMap)
+            }
+            _cameraLightOnChannels.update { current ->
+                if (mode == CameraLightMode.WHITE_LED_ON) {
+                    current + channelNumbers
+                } else {
+                    current - channelNumbers.toSet()
+                }
+            }
+
+            if (session == null || session.config.host.isBlank()) {
+                android.widget.Toast.makeText(
+                    appContext,
+                    "All ${channelNumbers.size} cameras preset: ${mode.label}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            _lightCommandChannels.update { it + channelNumbers }
+            try {
+                val results = coroutineScope {
+                    channelNumbers.map { ch ->
+                        async { repository.setCameraLightMode(session, ch, mode, appContext) }
+                    }.awaitAll()
+                }
+                val succeeded = results.count { it }
+                val message = if (succeeded == channelNumbers.size) {
+                    "All $succeeded cameras → ${mode.label}"
+                } else {
+                    "Updated $succeeded/${channelNumbers.size} cameras to ${mode.shortLabel}"
                 }
                 android.widget.Toast.makeText(
                     appContext,
-                    if (targetEnabled) "$chLabel White Light Mode ON" else "$chLabel IR Mode (Light OFF)",
+                    message,
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
-            } else {
-                android.widget.Toast.makeText(
-                    appContext,
-                    "$chLabel Light/IR switch not supported by this camera or HTTP port ${session.config.httpPort} unreachable",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+            } finally {
+                _lightCommandChannels.update { it - channelNumbers.toSet() }
             }
         }
     }

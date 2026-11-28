@@ -117,6 +117,7 @@ fun CamDeckTvApp(
     val recentMotionAlerts by viewModel.recentMotionAlerts.collectAsStateWithLifecycle()
     val credentialSaveStatus by viewModel.credentialSaveStatus.collectAsStateWithLifecycle()
     val cameraLightOnChannels by viewModel.cameraLightOnChannels.collectAsStateWithLifecycle()
+    val lightCommandChannels by viewModel.lightCommandChannels.collectAsStateWithLifecycle()
     val isWhistlePlaying by viewModel.isWhistlePlaying.collectAsStateWithLifecycle()
 
     LaunchedEffect(latestMotionAlert) {
@@ -324,6 +325,7 @@ fun CamDeckTvApp(
                     isMotionMonitoringActive = isMotionMonitoring,
                     motionStatusMessage = motionStatusMessage,
                     isWhistlePlaying = isWhistlePlaying,
+                    lightCommandChannels = lightCommandChannels,
                     onSaveCredentials = viewModel::saveCredentialsFromSettings,
                     onClearCredentials = viewModel::clearSavedCredentials,
                     onDismissCredentialStatus = viewModel::clearCredentialSaveStatus,
@@ -338,6 +340,8 @@ fun CamDeckTvApp(
                     onSetCameraWhistleWindow = viewModel::setCameraWhistleWindow,
                     onApplyWhistleWindowToAll = viewModel::applyWhistleWindowToChannels,
                     onToggleTestWhistle = viewModel::toggleTestEmergencyWhistle,
+                    onSetCameraLightMode = viewModel::setCameraLightMode,
+                    onSetAllCamerasLightMode = viewModel::setAllCamerasLightMode,
                     onSetAutoStartPolling = viewModel::setAutoStartMotionPolling,
                     onCyclePollInterval = viewModel::cyclePollInterval,
                     onTestNotification = viewModel::sendTestMotionAlert,

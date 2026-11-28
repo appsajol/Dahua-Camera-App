@@ -203,6 +203,14 @@ data class CameraWhistleSchedule(
 }
 
 @Serializable
+enum class CameraLightMode(val label: String, val shortLabel: String) {
+    AUTO(label = "Auto (Smart Dual Light)", shortLabel = "Auto"),
+    WHITE_LED_ON(label = "White LED ON", shortLabel = "White LED"),
+    IR_NIGHT_VISION(label = "IR Night Vision", shortLabel = "IR Night"),
+    OFF(label = "Light OFF", shortLabel = "Off")
+}
+
+@Serializable
 data class AppSettings(
     val pushNotificationsEnabled: Boolean = true,
     val toastAlertsEnabled: Boolean = true,
@@ -214,6 +222,7 @@ data class AppSettings(
     val detectGeneralMotion: Boolean = false,
     val emergencyWhistleEnabled: Boolean = false,
     val perCameraWhistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
+    val perCameraLightModes: Map<Int, CameraLightMode> = emptyMap(),
     val masterVolume: Float = 1.0f, // 0.0f..2.0f (1.0f..2.0f uses LoudnessEnhancer boost)
     val isMuted: Boolean = false,
     val perChannelVolume: Map<Int, Float> = emptyMap(),
@@ -235,6 +244,10 @@ data class AppSettings(
     fun shouldTriggerWhistle(channelNumber: Int, minuteOfDay: Int): Boolean {
         if (!emergencyWhistleEnabled) return false
         return whistleScheduleFor(channelNumber).isActiveAtMinute(minuteOfDay)
+    }
+
+    fun lightModeFor(channelNumber: Int): CameraLightMode {
+        return perCameraLightModes[channelNumber] ?: CameraLightMode.AUTO
     }
 }
 

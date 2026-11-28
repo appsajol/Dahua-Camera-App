@@ -305,4 +305,40 @@ class DahuaDvrUnitTest {
         val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
         org.junit.Assert.assertTrue("Peak amplitude should be strong (> 20000)", peak > 20000)
     }
+
+    @Test
+    fun `DahuaLightController supports Auto WhiteLed IR and Off modes across CGI configs`() {
+        val baseUrl = "http://192.168.1.108:80"
+        val lightingV2Raw = """
+            table.Lighting_V2[0][0][0].Mode=Auto
+            table.Lighting_V2[0][0][0].LightType=Infrared
+            table.Lighting_V2[0][0][0].MiddleLight[0].Light=80
+        """.trimIndent()
+
+        val autoUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.AUTO
+        )
+        org.junit.Assert.assertTrue(autoUrls.any { it.contains("LightType=SmartLight") && it.contains("Mode=Auto") })
+
+        val offUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.OFF
+        )
+        org.junit.Assert.assertTrue(offUrls.any { it.contains("Mode=Off") && it.contains("MiddleLight[0].Light=0") })
+
+        val irStaticUrls = com.example.data.DahuaLightController.buildStaticLightUrls(
+            baseUrl = baseUrl,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.IR_NIGHT_VISION
+        )
+        org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("VideoInDayNight[0][0].Mode=BlackWhite") })
+        org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("LightType=Infrared") })
+    }
 }
