@@ -222,24 +222,114 @@ class DahuaDvrRepository {
         val client = createAuthenticatedHttpClient(session.config, appContext)
             .newBuilder()
             .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(3000, TimeUnit.MILLISECONDS)
             .build()
-        val baseUrl = session.config.buildHttpBaseUrl()
-        val candidateUrls = buildCameraLightUrls(baseUrl = baseUrl, channel = channel, enabled = enabled)
+        DahuaLightController.setCameraLight(
+            client = client,
+            config = session.config,
+            channel = channel,
+            enabled = enabled
+        )
+    }
 
-        for (url in candidateUrls) {
-            val request = Request.Builder().url(url).get().build()
-            val accepted = try {
-                client.newCall(request).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    resp.isSuccessful && !body.contains("Error", ignoreCase = true)
-                }
-            } catch (_: Exception) {
-                false
-            }
-            if (accepted) return@withContext true
+    data class SmartMotionPollResult(
+        val channelCategories: Map<Int, MotionDetectionCategory>,
+        val anyEndpointSucceeded: Boolean
+    )
+
+    suspend fun pollSmartMotionEvents(
+        client: OkHttpClient,
+        config: DvrConnectionConfig,
+        detectHuman: Boolean,
+        detectVehicle: Boolean,
+        detectAnimal: Boolean,
+        detectGeneralMotion: Boolean
+    ): Result<SmartMotionPollResult> = withContext(Dispatchers.IO) {
+        if (!detectHuman && !detectVehicle && !detectAnimal && !detectGeneralMotion) {
+            return@withContext Result.success(SmartMotionPollResult(emptyMap(), true))
         }
-        false
+        val baseUrl = config.buildHttpBaseUrl()
+        coroutineScope {
+            val humanJob = if (detectHuman) {
+                async {
+                    MotionDetectionCategory.HUMAN to executeMotionPollRequest(
+                        client,
+                        "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionHuman"
+                    )
+                }
+            } else null
+
+            val vehicleJob = if (detectVehicle) {
+                async {
+                    MotionDetectionCategory.VEHICLE to executeMotionPollRequest(
+                        client,
+                        "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionVehicle"
+                    )
+                }
+            } else null
+
+            val animalJob = if (detectAnimal) {
+                async {
+                    val primary = executeMotionPollRequest(
+                        client,
+                        "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionAnimal"
+                    )
+                    val resolved = if (primary.isFailure && primary.exceptionOrNull() !is SecurityException) {
+                        val alt = executeMotionPollRequest(
+                            client,
+                            "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=AnimalDetection"
+                        )
+                        if (alt.isSuccess) alt else primary
+                    } else {
+                        primary
+                    }
+                    MotionDetectionCategory.ANIMAL to resolved
+                }
+            } else null
+
+            val generalJob = if (detectGeneralMotion) {
+                async {
+                    MotionDetectionCategory.GENERAL to pollActiveMotionChannels(client, config)
+                }
+            } else null
+
+            val results = listOfNotNull(humanJob, vehicleJob, animalJob, generalJob).map { it.await() }
+
+            val authError = results.firstNotNullOfOrNull { (_, res) ->
+                res.exceptionOrNull() as? SecurityException
+            }
+            if (authError != null) {
+                return@coroutineScope Result.failure(authError)
+            }
+
+            var anySuccess = false
+            val channelMap = sortedMapOf<Int, MotionDetectionCategory>()
+            // Iterate in priority order so Human > Vehicle > Animal > General if multiple fire
+            results.forEach { (category, res) ->
+                res.onSuccess { channels ->
+                    anySuccess = true
+                    channels.forEach { ch ->
+                        if (ch !in channelMap) {
+                            channelMap[ch] = category
+                        }
+                    }
+                }
+            }
+
+            if (!anySuccess) {
+                val allExceptions = results.mapNotNull { it.second.exceptionOrNull() }
+                val firstHttpError = allExceptions.firstOrNull { it is IllegalStateException }
+                if (firstHttpError != null) {
+                    // DVR is reachable via HTTP, just rejected the SMD event codes
+                    return@coroutineScope Result.success(SmartMotionPollResult(emptyMap(), false))
+                }
+                return@coroutineScope Result.failure(
+                    allExceptions.firstOrNull() ?: IllegalStateException("DVR unreachable")
+                )
+            }
+
+            Result.success(SmartMotionPollResult(channelMap, true))
+        }
     }
 
     suspend fun pollActiveMotionChannels(
@@ -406,28 +496,8 @@ class DahuaDvrRepository {
             return channels
         }
 
-        /**
-         * Builds ordered Dahua HTTP CGI candidate URLs to turn a camera's white light /
-         * motion illuminator ON or OFF across HDCVI XVR (coaxControlIO) and IP/NVR (Lighting / Lighting_V2) models.
-         */
         fun buildCameraLightUrls(baseUrl: String, channel: Int, enabled: Boolean): List<String> {
-            val zeroBased = (channel - 1).coerceAtLeast(0)
-            return if (enabled) {
-                listOf(
-                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=1",
-                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=1",
-                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Manual&Lighting[$zeroBased][0].MiddleLight[0].Light=100",
-                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].Mode=ForceOn"
-                )
-            } else {
-                listOf(
-                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=2",
-                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=0",
-                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=2",
-                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Off",
-                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].Mode=Off"
-                )
-            }
+            return DahuaLightController.buildStaticLightUrls(baseUrl, channel, enabled)
         }
     }
 }

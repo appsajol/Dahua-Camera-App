@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
 import com.example.data.AddDeviceMode
 import com.example.data.AppSettings
+import com.example.data.CameraWhistleSchedule
 import com.example.data.ChannelFilterTab
 import com.example.data.ConnectionUiState
 import com.example.data.DahuaDvrRepository
@@ -20,12 +21,14 @@ import com.example.data.GridLayoutMode
 import com.example.data.LanScanState
 import com.example.data.LocalNetworkScanner
 import com.example.data.MotionAlertEvent
+import com.example.data.MotionDetectionCategory
 import com.example.data.PtzCommand
 import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
 import com.example.data.VideoScaleMode
 import com.example.service.DahuaMotionPollingService
 import com.example.service.MotionMonitorBus
+import com.example.ui.audio.EmergencyWhistlePlayer
 import com.example.ui.audio.SystemVolumeController
 import com.example.ui.audio.SystemVolumeState
 import kotlinx.coroutines.Job
@@ -129,11 +132,13 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     val activeMotionChannels: StateFlow<Set<Int>> = MotionMonitorBus.activeMotionChannels
     val latestMotionAlert: StateFlow<MotionAlertEvent?> = MotionMonitorBus.latestAlert
     val recentMotionAlerts: StateFlow<List<MotionAlertEvent>> = MotionMonitorBus.recentAlerts
+    val isWhistlePlaying: StateFlow<Boolean> = EmergencyWhistlePlayer.isPlaying
 
     private var cachedSnapshotLoader: Pair<String, ImageLoader>? = null
 
     init {
         viewModelScope.launch {
+            val savedSettings = preferencesStore.appSettings.first()
             val last = preferencesStore.lastConfig.first()
             if (last != null && last.host.isNotBlank()) {
                 applyConfigToForm(last)
@@ -146,8 +151,8 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                     _activeSession.value = liveSession
                     _connectionState.value = ConnectionUiState.Connected(liveSession)
                     _snapshotRefreshTick.value = System.currentTimeMillis()
-                    if (appSettings.value.autoStartMotionPolling && (liveSession.httpApiAvailable || liveSession.config.addMode == AddDeviceMode.IP_DOMAIN)) {
-                        startMotionMonitoring(liveSession)
+                    if (savedSettings.autoStartMotionPolling && (liveSession.httpApiAvailable || liveSession.config.addMode == AddDeviceMode.IP_DOMAIN)) {
+                        startMotionMonitoring(liveSession, savedSettings)
                     }
                 }
             }
@@ -385,17 +390,26 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         _connectionState.value = ConnectionUiState.Idle
     }
 
-    fun startMotionMonitoring(sessionOverride: DvrSession? = null) {
+    fun startMotionMonitoring(
+        sessionOverride: DvrSession? = null,
+        settingsOverride: AppSettings? = null
+    ) {
         val session = sessionOverride ?: _activeSession.value ?: return
         val channelMap = session.channels.associate { it.channelNumber to it.name }
-        val settings = appSettings.value
+        val settings = settingsOverride ?: appSettings.value
         DahuaMotionPollingService.start(
             context = getApplication<Application>().applicationContext,
             config = session.config,
             channelNames = channelMap,
             pushNotificationsEnabled = settings.pushNotificationsEnabled,
             toastAlertsEnabled = settings.toastAlertsEnabled,
-            pollIntervalSeconds = settings.pollIntervalSeconds
+            pollIntervalSeconds = settings.pollIntervalSeconds,
+            detectHuman = settings.detectHuman,
+            detectVehicle = settings.detectVehicle,
+            detectAnimal = settings.detectAnimal,
+            detectGeneralMotion = settings.detectGeneralMotion,
+            emergencyWhistleEnabled = settings.emergencyWhistleEnabled,
+            whistleSchedules = settings.perCameraWhistleSchedules
         )
     }
 
@@ -548,6 +562,118 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setDetectHuman(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(detectHuman = enabled) }
+            syncServiceSettings(appSettings.value.copy(detectHuman = enabled))
+        }
+    }
+
+    fun setDetectVehicle(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(detectVehicle = enabled) }
+            syncServiceSettings(appSettings.value.copy(detectVehicle = enabled))
+        }
+    }
+
+    fun setDetectAnimal(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(detectAnimal = enabled) }
+            syncServiceSettings(appSettings.value.copy(detectAnimal = enabled))
+        }
+    }
+
+    fun setDetectGeneralMotion(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(detectGeneralMotion = enabled) }
+            syncServiceSettings(appSettings.value.copy(detectGeneralMotion = enabled))
+        }
+    }
+
+    fun setEmergencyWhistleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(emergencyWhistleEnabled = enabled) }
+            val updated = appSettings.value.copy(emergencyWhistleEnabled = enabled)
+            syncServiceSettings(updated)
+            if (!enabled) {
+                EmergencyWhistlePlayer.stopWhistle()
+            } else if (_activeSession.value != null && !isMotionMonitoring.value) {
+                startMotionMonitoring(_activeSession.value, updated)
+            }
+        }
+    }
+
+    fun setCameraWhistleEnabled(channelNumber: Int, enabled: Boolean) {
+        viewModelScope.launch {
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                val prev = current.whistleScheduleFor(channelNumber)
+                val updatedMap = current.perCameraWhistleSchedules + (channelNumber to prev.copy(enabled = enabled))
+                updatedSettings = current.copy(perCameraWhistleSchedules = updatedMap)
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+        }
+    }
+
+    fun setCameraWhistleWindow(channelNumber: Int, startMinutes: Int, endMinutes: Int) {
+        viewModelScope.launch {
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                val prev = current.whistleScheduleFor(channelNumber)
+                val updatedMap = current.perCameraWhistleSchedules + (
+                    channelNumber to prev.copy(
+                        enabled = true,
+                        startMinutes = ((startMinutes % 1440) + 1440) % 1440,
+                        endMinutes = ((endMinutes % 1440) + 1440) % 1440
+                    )
+                    )
+                updatedSettings = current.copy(perCameraWhistleSchedules = updatedMap)
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+        }
+    }
+
+    fun applyWhistleWindowToChannels(
+        channelNumbers: List<Int>,
+        startMinutes: Int,
+        endMinutes: Int
+    ) {
+        viewModelScope.launch {
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                val updatedMap = current.perCameraWhistleSchedules.toMutableMap()
+                channelNumbers.forEach { ch ->
+                    updatedMap[ch] = CameraWhistleSchedule(
+                        enabled = true,
+                        startMinutes = ((startMinutes % 1440) + 1440) % 1440,
+                        endMinutes = ((endMinutes % 1440) + 1440) % 1440
+                    )
+                }
+                updatedSettings = current.copy(
+                    emergencyWhistleEnabled = true,
+                    perCameraWhistleSchedules = updatedMap
+                )
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+        }
+    }
+
+    fun toggleTestEmergencyWhistle() {
+        val appContext = getApplication<Application>().applicationContext
+        if (EmergencyWhistlePlayer.isPlaying.value) {
+            EmergencyWhistlePlayer.stopWhistle()
+        } else {
+            EmergencyWhistlePlayer.playEmergencyWhistle(appContext)
+        }
+    }
+
+    fun stopEmergencyWhistle() {
+        EmergencyWhistlePlayer.stopWhistle()
+    }
+
     fun sendTestMotionAlert(): Boolean {
         val appContext = getApplication<Application>().applicationContext
         val firstChannel = _activeSession.value?.channels?.firstOrNull()
@@ -559,6 +685,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             MotionAlertEvent(
                 channelNumber = chNumber,
                 channelName = chName,
+                detectionType = MotionDetectionCategory.HUMAN.label,
                 timestampMs = System.currentTimeMillis()
             )
         )
@@ -566,7 +693,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         if (appSettings.value.toastAlertsEnabled) {
             android.widget.Toast.makeText(
                 appContext,
-                "Test Motion Alert: CH ${chNumber.toString().padStart(2, '0')} ($chName)",
+                "Test Human Alert: CH ${chNumber.toString().padStart(2, '0')} ($chName)",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
@@ -574,8 +701,8 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         return if (appSettings.value.pushNotificationsEnabled) {
             DahuaMotionPollingService.postSystemMotionNotification(
                 context = appContext,
-                title = "Motion Alert • $deviceTitle",
-                text = "Test motion notification on CH ${chNumber.toString().padStart(2, '0')} ($chName)"
+                title = "Human Alert • $deviceTitle",
+                text = "Test human notification on CH ${chNumber.toString().padStart(2, '0')} ($chName)"
             )
         } else {
             false
@@ -597,7 +724,13 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             context = getApplication<Application>().applicationContext,
             pushNotificationsEnabled = settings.pushNotificationsEnabled,
             toastAlertsEnabled = settings.toastAlertsEnabled,
-            pollIntervalSeconds = settings.pollIntervalSeconds
+            pollIntervalSeconds = settings.pollIntervalSeconds,
+            detectHuman = settings.detectHuman,
+            detectVehicle = settings.detectVehicle,
+            detectAnimal = settings.detectAnimal,
+            detectGeneralMotion = settings.detectGeneralMotion,
+            emergencyWhistleEnabled = settings.emergencyWhistleEnabled,
+            whistleSchedules = settings.perCameraWhistleSchedules
         )
     }
 
@@ -760,13 +893,13 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 android.widget.Toast.makeText(
                     appContext,
-                    if (targetEnabled) "$chLabel Light turned ON" else "$chLabel Light turned OFF",
+                    if (targetEnabled) "$chLabel White Light Mode ON" else "$chLabel IR Mode (Light OFF)",
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             } else {
                 android.widget.Toast.makeText(
                     appContext,
-                    "$chLabel Light command not supported or DVR HTTP unreachable (port ${session.config.httpPort})",
+                    "$chLabel Light/IR switch not supported by this camera or HTTP port ${session.config.httpPort} unreachable",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }

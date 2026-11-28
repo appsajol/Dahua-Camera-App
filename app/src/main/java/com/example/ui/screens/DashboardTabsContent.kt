@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,11 +33,15 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
@@ -92,7 +97,12 @@ fun EventsTabContent(
     isMotionMonitoring: Boolean,
     motionStatusMessage: String?,
     recentAlerts: List<MotionAlertEvent>,
+    appSettings: AppSettings = AppSettings(),
     onToggleMotionMonitoring: () -> Unit,
+    onSetDetectHuman: (Boolean) -> Unit = {},
+    onSetDetectAnimal: (Boolean) -> Unit = {},
+    onSetDetectVehicle: (Boolean) -> Unit = {},
+    onSetDetectGeneralMotion: (Boolean) -> Unit = {},
     onTestNotification: () -> Boolean,
     onClearAlerts: () -> Unit,
     onOpenChannel: (Int) -> Unit,
@@ -232,6 +242,49 @@ fun EventsTabContent(
             )
         }
 
+        // Smart AI Detection Filter Chips (Human, Animal, Vehicle/Motor, General)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            item {
+                TvActionChip(
+                    label = "Human",
+                    icon = Icons.Rounded.DirectionsWalk,
+                    selected = appSettings.detectHuman,
+                    onClick = { onSetDetectHuman(!appSettings.detectHuman) },
+                    modifier = Modifier.testTag("filter_human_chip")
+                )
+            }
+            item {
+                TvActionChip(
+                    label = "Animal",
+                    icon = Icons.Rounded.Pets,
+                    selected = appSettings.detectAnimal,
+                    onClick = { onSetDetectAnimal(!appSettings.detectAnimal) },
+                    modifier = Modifier.testTag("filter_animal_chip")
+                )
+            }
+            item {
+                TvActionChip(
+                    label = "Vehicle / Motor",
+                    icon = Icons.Rounded.DirectionsCar,
+                    selected = appSettings.detectVehicle,
+                    onClick = { onSetDetectVehicle(!appSettings.detectVehicle) },
+                    modifier = Modifier.testTag("filter_vehicle_chip")
+                )
+            }
+            item {
+                TvActionChip(
+                    label = "All Motion (Insects)",
+                    icon = Icons.Rounded.Sensors,
+                    selected = appSettings.detectGeneralMotion,
+                    onClick = { onSetDetectGeneralMotion(!appSettings.detectGeneralMotion) },
+                    modifier = Modifier.testTag("filter_general_motion_chip")
+                )
+            }
+        }
+
         if (recentAlerts.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -326,7 +379,7 @@ fun EventsTabContent(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Motion Detected • ${timeFormat.format(Date(alert.timestampMs))}",
+                                        text = "${alert.detectionType} Detected • ${timeFormat.format(Date(alert.timestampMs))}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TvTextSecondary,
                                         maxLines = 1,

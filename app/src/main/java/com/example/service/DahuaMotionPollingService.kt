@@ -21,9 +21,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.CameraWhistleSchedule
 import com.example.data.DahuaDvrRepository
 import com.example.data.DvrConnectionConfig
 import com.example.data.MotionAlertEvent
+import com.example.ui.audio.EmergencyWhistlePlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,6 +36,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Calendar
 import kotlin.concurrent.Volatile
 
 class DahuaMotionPollingService : Service() {
@@ -56,6 +59,24 @@ class DahuaMotionPollingService : Service() {
     @Volatile
     private var pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
 
+    @Volatile
+    private var detectHuman: Boolean = true
+
+    @Volatile
+    private var detectVehicle: Boolean = true
+
+    @Volatile
+    private var detectAnimal: Boolean = true
+
+    @Volatile
+    private var detectGeneralMotion: Boolean = false
+
+    @Volatile
+    private var emergencyWhistleEnabled: Boolean = false
+
+    @Volatile
+    private var perCameraWhistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,9 +86,26 @@ class DahuaMotionPollingService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_STOP_WHISTLE -> {
+                EmergencyWhistlePlayer.stopWhistle()
+                return START_STICKY
+            }
+
             ACTION_UPDATE_SETTINGS -> {
                 pushNotificationsEnabled = intent.getBooleanExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 toastAlertsEnabled = intent.getBooleanExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
+                detectHuman = intent.getBooleanExtra(EXTRA_DETECT_HUMAN, detectHuman)
+                detectVehicle = intent.getBooleanExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
+                detectAnimal = intent.getBooleanExtra(EXTRA_DETECT_ANIMAL, detectAnimal)
+                detectGeneralMotion = intent.getBooleanExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
+                emergencyWhistleEnabled = intent.getBooleanExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
+                intent.getStringExtra(EXTRA_WHISTLE_SCHEDULES_JSON)?.let { raw ->
+                    runCatching { json.decodeFromString<Map<Int, CameraWhistleSchedule>>(raw) }
+                        .onSuccess { perCameraWhistleSchedules = it }
+                }
+                if (!emergencyWhistleEnabled) {
+                    EmergencyWhistlePlayer.stopWhistle()
+                }
                 val sec = intent.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3).coerceIn(2, 30)
                 pollIntervalMs = sec * 1000L
                 if (!pushNotificationsEnabled) {
@@ -82,6 +120,14 @@ class DahuaMotionPollingService : Service() {
 
                 pushNotificationsEnabled = intent?.getBooleanExtra(EXTRA_PUSH_ENABLED, true) ?: true
                 toastAlertsEnabled = intent?.getBooleanExtra(EXTRA_TOAST_ENABLED, true) ?: true
+                detectHuman = intent?.getBooleanExtra(EXTRA_DETECT_HUMAN, true) ?: true
+                detectVehicle = intent?.getBooleanExtra(EXTRA_DETECT_VEHICLE, true) ?: true
+                detectAnimal = intent?.getBooleanExtra(EXTRA_DETECT_ANIMAL, true) ?: true
+                detectGeneralMotion = intent?.getBooleanExtra(EXTRA_DETECT_GENERAL, false) ?: false
+                emergencyWhistleEnabled = intent?.getBooleanExtra(EXTRA_WHISTLE_ENABLED, false) ?: false
+                perCameraWhistleSchedules = intent?.getStringExtra(EXTRA_WHISTLE_SCHEDULES_JSON)?.let { raw ->
+                    runCatching { json.decodeFromString<Map<Int, CameraWhistleSchedule>>(raw) }.getOrNull()
+                } ?: emptyMap()
                 val sec = intent?.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3)?.coerceIn(2, 30) ?: 3
                 pollIntervalMs = sec * 1000L
 
@@ -111,6 +157,7 @@ class DahuaMotionPollingService : Service() {
 
     override fun onDestroy() {
         pollingJob?.cancel()
+        EmergencyWhistlePlayer.stopWhistle()
         serviceScope.cancel()
         MotionMonitorBus.setMonitoringState(false, null)
         super.onDestroy()
@@ -143,37 +190,63 @@ class DahuaMotionPollingService : Service() {
         pollingJob = serviceScope.launch {
             var consecutiveFailures = 0
             while (isActive) {
-                val pollResult = repository.pollActiveMotionChannels(client, config)
+                val pollResult = repository.pollSmartMotionEvents(
+                    client = client,
+                    config = config,
+                    detectHuman = detectHuman,
+                    detectVehicle = detectVehicle,
+                    detectAnimal = detectAnimal,
+                    detectGeneralMotion = detectGeneralMotion
+                )
                 pollResult.fold(
-                    onSuccess = { activeChannels ->
+                    onSuccess = { smartResult ->
                         consecutiveFailures = 0
-                        MotionMonitorBus.setMonitoringState(true, "Active • ${config.host}")
+                        val activeMap = smartResult.channelCategories
+                        val activeChannels = activeMap.keys.toSet()
+
+                        val statusText = when {
+                            !detectHuman && !detectVehicle && !detectAnimal && !detectGeneralMotion ->
+                                "All detection filters disabled"
+                            !smartResult.anyEndpointSucceeded && !detectGeneralMotion ->
+                                "SMD AI CGI unsupported by DVR — enable General Motion in Alert Rules if needed"
+                            else -> {
+                                val activeLabels = buildList {
+                                    if (detectHuman) add("Human")
+                                    if (detectAnimal) add("Animal")
+                                    if (detectVehicle) add("Vehicle")
+                                    if (detectGeneralMotion) add("All Motion")
+                                }.joinToString(", ")
+                                "Active (${activeLabels}) • ${config.host}"
+                            }
+                        }
+                        MotionMonitorBus.setMonitoringState(true, statusText)
                         MotionMonitorBus.updateActiveChannels(activeChannels)
 
                         val now = System.currentTimeMillis()
-                        val newlyTriggered = activeChannels.filter { ch ->
+                        val newlyTriggered = activeMap.entries.filter { (ch, _) ->
                             val lastSeen = lastNotifiedTimestamps[ch] ?: 0L
                             now - lastSeen >= CHANNEL_ALERT_COOLDOWN_MS
                         }
 
                         if (newlyTriggered.isNotEmpty()) {
-                            newlyTriggered.forEach { ch ->
+                            newlyTriggered.forEach { (ch, category) ->
                                 lastNotifiedTimestamps[ch] = now
                                 val name = channelNames[ch] ?: "Camera ${ch.toString().padStart(2, '0')}"
                                 val event = MotionAlertEvent(
                                     channelNumber = ch,
                                     channelName = name,
+                                    detectionType = category.label,
                                     timestampMs = now
                                 )
                                 MotionMonitorBus.emitAlert(event)
                             }
 
-                            val firstCh = newlyTriggered.first()
+                            val (firstCh, firstCategory) = newlyTriggered.first()
                             val firstName = channelNames[firstCh] ?: "Camera ${firstCh.toString().padStart(2, '0')}"
                             val alertText = if (newlyTriggered.size == 1) {
-                                "Motion detected: CH ${firstCh.toString().padStart(2, '0')} ($firstName)"
+                                "${firstCategory.label} detected: CH ${firstCh.toString().padStart(2, '0')} ($firstName)"
                             } else {
-                                "Motion detected on ${newlyTriggered.size} cameras (CH ${newlyTriggered.joinToString(", ")})"
+                                "${firstCategory.label} & alerts on ${newlyTriggered.size} cameras (CH ${newlyTriggered.joinToString(", ") { it.key.toString() }})"
                             }
 
                             if (toastAlertsEnabled) {
@@ -181,9 +254,20 @@ class DahuaMotionPollingService : Service() {
                             }
                             if (pushNotificationsEnabled) {
                                 postMotionPushNotification(
-                                    title = "Motion Alert • ${config.displayTitle}",
+                                    title = "${firstCategory.label} Alert • ${config.displayTitle}",
                                     text = alertText
                                 )
+                            }
+                            if (emergencyWhistleEnabled) {
+                                val cal = Calendar.getInstance()
+                                val currentMinuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                                val shouldSoundWhistle = newlyTriggered.any { (ch, _) ->
+                                    val schedule = perCameraWhistleSchedules[ch] ?: CameraWhistleSchedule()
+                                    schedule.isActiveAtMinute(currentMinuteOfDay)
+                                }
+                                if (shouldSoundWhistle) {
+                                    EmergencyWhistlePlayer.playEmergencyWhistle(applicationContext)
+                                }
                             }
                         }
                     },
@@ -222,6 +306,7 @@ class DahuaMotionPollingService : Service() {
     private fun stopPollingAndService() {
         pollingJob?.cancel()
         pollingJob = null
+        EmergencyWhistlePlayer.stopWhistle()
         MotionMonitorBus.setMonitoringState(false, null)
         clearMotionPushAlerts()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -280,12 +365,19 @@ class DahuaMotionPollingService : Service() {
         const val ACTION_START = "com.example.action.START_MOTION_POLLING"
         const val ACTION_STOP = "com.example.action.STOP_MOTION_POLLING"
         const val ACTION_UPDATE_SETTINGS = "com.example.action.UPDATE_MOTION_SETTINGS"
+        const val ACTION_STOP_WHISTLE = "com.example.action.STOP_EMERGENCY_WHISTLE"
 
         private const val EXTRA_CONFIG_JSON = "extra_config_json"
         private const val EXTRA_CHANNEL_NAMES_JSON = "extra_channel_names_json"
         private const val EXTRA_PUSH_ENABLED = "extra_push_enabled"
         private const val EXTRA_TOAST_ENABLED = "extra_toast_enabled"
         private const val EXTRA_POLL_INTERVAL_SEC = "extra_poll_interval_sec"
+        private const val EXTRA_DETECT_HUMAN = "extra_detect_human"
+        private const val EXTRA_DETECT_VEHICLE = "extra_detect_vehicle"
+        private const val EXTRA_DETECT_ANIMAL = "extra_detect_animal"
+        private const val EXTRA_DETECT_GENERAL = "extra_detect_general"
+        private const val EXTRA_WHISTLE_ENABLED = "extra_whistle_enabled"
+        private const val EXTRA_WHISTLE_SCHEDULES_JSON = "extra_whistle_schedules_json"
 
         private val json = Json { encodeDefaults = true }
 
@@ -363,7 +455,13 @@ class DahuaMotionPollingService : Service() {
             channelNames: Map<Int, String>,
             pushNotificationsEnabled: Boolean,
             toastAlertsEnabled: Boolean,
-            pollIntervalSeconds: Int
+            pollIntervalSeconds: Int,
+            detectHuman: Boolean = true,
+            detectVehicle: Boolean = true,
+            detectAnimal: Boolean = true,
+            detectGeneralMotion: Boolean = false,
+            emergencyWhistleEnabled: Boolean = false,
+            whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap()
         ) {
             val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
                 action = ACTION_START
@@ -372,6 +470,12 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
+                putExtra(EXTRA_DETECT_HUMAN, detectHuman)
+                putExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
+                putExtra(EXTRA_DETECT_ANIMAL, detectAnimal)
+                putExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
+                putExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
+                putExtra(EXTRA_WHISTLE_SCHEDULES_JSON, json.encodeToString(whistleSchedules))
             }
             runCatching {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
@@ -382,7 +486,13 @@ class DahuaMotionPollingService : Service() {
             context: Context,
             pushNotificationsEnabled: Boolean,
             toastAlertsEnabled: Boolean,
-            pollIntervalSeconds: Int
+            pollIntervalSeconds: Int,
+            detectHuman: Boolean = true,
+            detectVehicle: Boolean = true,
+            detectAnimal: Boolean = true,
+            detectGeneralMotion: Boolean = false,
+            emergencyWhistleEnabled: Boolean = false,
+            whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap()
         ) {
             if (!MotionMonitorBus.isMonitoring.value) return
             val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
@@ -390,6 +500,12 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
+                putExtra(EXTRA_DETECT_HUMAN, detectHuman)
+                putExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
+                putExtra(EXTRA_DETECT_ANIMAL, detectAnimal)
+                putExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
+                putExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
+                putExtra(EXTRA_WHISTLE_SCHEDULES_JSON, json.encodeToString(whistleSchedules))
             }
             runCatching {
                 context.applicationContext.startService(intent)

@@ -132,9 +132,18 @@ data class DvrSession(
 )
 
 @Serializable
+enum class MotionDetectionCategory(val label: String) {
+    HUMAN("Human"),
+    VEHICLE("Vehicle / Motor"),
+    ANIMAL("Animal"),
+    GENERAL("Motion")
+}
+
+@Serializable
 data class MotionAlertEvent(
     val channelNumber: Int,
     val channelName: String,
+    val detectionType: String = MotionDetectionCategory.GENERAL.label,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -150,11 +159,61 @@ enum class ChannelFilterTab(val label: String) {
 }
 
 @Serializable
+data class CameraWhistleSchedule(
+    val enabled: Boolean = true,
+    val startMinutes: Int = 22 * 60, // Default 10:00 PM
+    val endMinutes: Int = 6 * 60     // Default 06:00 AM
+) {
+    fun isActiveAtMinute(minuteOfDay: Int): Boolean {
+        if (!enabled) return false
+        val safeMinute = ((minuteOfDay % 1440) + 1440) % 1440
+        val start = ((startMinutes % 1440) + 1440) % 1440
+        val end = ((endMinutes % 1440) + 1440) % 1440
+        return when {
+            start == end -> true // Same start & end means active 24 hours
+            start < end -> safeMinute in start until end
+            else -> safeMinute >= start || safeMinute < end // Overnight wrap e.g. 22:00 -> 06:00
+        }
+    }
+
+    fun formattedWindow(): String {
+        val start = ((startMinutes % 1440) + 1440) % 1440
+        val end = ((endMinutes % 1440) + 1440) % 1440
+        return if (start == end) {
+            "24 Hours (Always)"
+        } else {
+            "${formatMinutes12h(start)} – ${formatMinutes12h(end)}"
+        }
+    }
+
+    companion object {
+        fun formatMinutes12h(totalMinutes: Int): String {
+            val safe = ((totalMinutes % 1440) + 1440) % 1440
+            val hour24 = safe / 60
+            val minute = safe % 60
+            val amPm = if (hour24 < 12) "AM" else "PM"
+            val hour12 = when {
+                hour24 == 0 -> 12
+                hour24 > 12 -> hour24 - 12
+                else -> hour24
+            }
+            return "$hour12:${minute.toString().padStart(2, '0')} $amPm"
+        }
+    }
+}
+
+@Serializable
 data class AppSettings(
     val pushNotificationsEnabled: Boolean = true,
     val toastAlertsEnabled: Boolean = true,
     val autoStartMotionPolling: Boolean = true,
     val pollIntervalSeconds: Int = 3,
+    val detectHuman: Boolean = true,
+    val detectVehicle: Boolean = true,
+    val detectAnimal: Boolean = true,
+    val detectGeneralMotion: Boolean = false,
+    val emergencyWhistleEnabled: Boolean = false,
+    val perCameraWhistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
     val masterVolume: Float = 1.0f, // 0.0f..2.0f (1.0f..2.0f uses LoudnessEnhancer boost)
     val isMuted: Boolean = false,
     val perChannelVolume: Map<Int, Float> = emptyMap(),
@@ -167,6 +226,15 @@ data class AppSettings(
         } else {
             masterVolume.coerceIn(0f, 2.0f)
         }
+    }
+
+    fun whistleScheduleFor(channelNumber: Int): CameraWhistleSchedule {
+        return perCameraWhistleSchedules[channelNumber] ?: CameraWhistleSchedule()
+    }
+
+    fun shouldTriggerWhistle(channelNumber: Int, minuteOfDay: Int): Boolean {
+        if (!emergencyWhistleEnabled) return false
+        return whistleScheduleFor(channelNumber).isActiveAtMinute(minuteOfDay)
     }
 }
 

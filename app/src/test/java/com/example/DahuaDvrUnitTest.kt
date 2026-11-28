@@ -191,7 +191,10 @@ class DahuaDvrUnitTest {
             onUrls.contains("http://192.168.1.108:80/cgi-bin/coaxControlIO.cgi?action=control&channel=2&info[0].Type=1&info[0].IO=1")
         )
         org.junit.Assert.assertTrue(
-            onUrls.contains("http://192.168.1.108:80/cgi-bin/configManager.cgi?action=setConfig&Lighting[1][0].Mode=Manual&Lighting[1][0].MiddleLight[0].Light=100")
+            onUrls.any { it.contains("Lighting[1][0].Mode=Manual") && it.contains("MiddleLight[0].Light=100") }
+        )
+        org.junit.Assert.assertTrue(
+            onUrls.any { it.contains("Lighting_V2[1][0][0].LightType=WhiteLight") }
         )
 
         val offUrls = DahuaDvrRepository.buildCameraLightUrls(baseUrl, channel = 2, enabled = false)
@@ -199,7 +202,107 @@ class DahuaDvrUnitTest {
             offUrls.contains("http://192.168.1.108:80/cgi-bin/coaxControlIO.cgi?action=control&channel=2&info[0].Type=1&info[0].IO=2")
         )
         org.junit.Assert.assertTrue(
-            offUrls.contains("http://192.168.1.108:80/cgi-bin/configManager.cgi?action=setConfig&Lighting[1][0].Mode=Off")
+            offUrls.any { it.contains("Lighting[1][0].Mode=Off") }
         )
+        org.junit.Assert.assertTrue(
+            offUrls.any { it.contains("Lighting_V2[1][0][0].LightType=Infrared") }
+        )
+    }
+
+    @Test
+    fun `DahuaLightController buildDynamicSetConfigUrls adapts to Lighting_V2 and VideoInDayNight tables`() {
+        val baseUrl = "http://192.168.1.108:80"
+        val lightingV2Raw = """
+            table.Lighting_V2[1][0][0].Mode=Auto
+            table.Lighting_V2[1][0][0].LightType=Infrared
+            table.Lighting_V2[1][0][0].MiddleLight[0].Light=50
+        """.trimIndent()
+
+        val onUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 2,
+            enabled = true
+        )
+        org.junit.Assert.assertTrue(
+            onUrls.any {
+                it.contains("Lighting_V2[1][0][0].LightType=WhiteLight") &&
+                    it.contains("Lighting_V2[1][0][0].Mode=Manual") &&
+                    it.contains("Lighting_V2[1][0][0].MiddleLight[0].Light=100")
+            }
+        )
+
+        val offUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 2,
+            enabled = false
+        )
+        org.junit.Assert.assertTrue(
+            offUrls.any {
+                it.contains("Lighting_V2[1][0][0].LightType=Infrared") &&
+                    it.contains("Lighting_V2[1][0][0].Mode=Auto")
+            }
+        )
+
+        val dayNightRaw = """
+            table.VideoInDayNight[0][0].Mode=BlackWhite
+        """.trimIndent()
+        val dayNightOn = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "VideoInDayNight",
+            rawBody = dayNightRaw,
+            channel = 1,
+            enabled = true
+        )
+        org.junit.Assert.assertTrue(dayNightOn.any { it.contains("VideoInDayNight[0][0].Mode=Color") })
+    }
+
+    @Test
+    fun `CameraWhistleSchedule handles same-day, overnight wrap, 24h, and disabled windows`() {
+        val overnight = com.example.data.CameraWhistleSchedule(
+            enabled = true,
+            startMinutes = 22 * 60, // 10:00 PM
+            endMinutes = 6 * 60     // 06:00 AM
+        )
+        org.junit.Assert.assertTrue(overnight.isActiveAtMinute(23 * 60))
+        org.junit.Assert.assertTrue(overnight.isActiveAtMinute(0))
+        org.junit.Assert.assertTrue(overnight.isActiveAtMinute(5 * 60 + 59))
+        org.junit.Assert.assertFalse(overnight.isActiveAtMinute(6 * 60))
+        org.junit.Assert.assertFalse(overnight.isActiveAtMinute(14 * 60))
+
+        val daytime = com.example.data.CameraWhistleSchedule(
+            enabled = true,
+            startMinutes = 9 * 60,
+            endMinutes = 17 * 60
+        )
+        org.junit.Assert.assertTrue(daytime.isActiveAtMinute(12 * 60))
+        org.junit.Assert.assertFalse(daytime.isActiveAtMinute(18 * 60))
+
+        val alwaysOn = com.example.data.CameraWhistleSchedule(enabled = true, startMinutes = 0, endMinutes = 0)
+        org.junit.Assert.assertTrue(alwaysOn.isActiveAtMinute(3 * 60))
+        org.junit.Assert.assertTrue(alwaysOn.isActiveAtMinute(15 * 60))
+
+        val disabled = overnight.copy(enabled = false)
+        org.junit.Assert.assertFalse(disabled.isActiveAtMinute(23 * 60))
+
+        val settings = com.example.data.AppSettings(
+            emergencyWhistleEnabled = true,
+            perCameraWhistleSchedules = mapOf(1 to daytime, 2 to disabled)
+        )
+        org.junit.Assert.assertTrue(settings.shouldTriggerWhistle(1, 12 * 60))
+        org.junit.Assert.assertFalse(settings.shouldTriggerWhistle(1, 23 * 60))
+        org.junit.Assert.assertFalse(settings.shouldTriggerWhistle(2, 23 * 60))
+        org.junit.Assert.assertTrue(settings.shouldTriggerWhistle(3, 23 * 60)) // Default 10PM-6AM
+    }
+
+    @Test
+    fun `EmergencyWhistlePlayer synthesizeWhistlePcm generates loud multi-burst waveform`() {
+        val pcm = com.example.ui.audio.EmergencyWhistlePlayer.synthesizeWhistlePcm()
+        org.junit.Assert.assertTrue(pcm.size > 44100 * 3)
+        val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
+        org.junit.Assert.assertTrue("Peak amplitude should be strong (> 20000)", peak > 20000)
     }
 }

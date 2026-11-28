@@ -29,10 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,11 +61,13 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import com.example.data.AppSettings
+import com.example.data.CameraChannel
 import com.example.ui.CredentialSaveStatus
 import com.example.ui.LoginFormState
 import com.example.ui.audio.SystemVolumeState
 import com.example.ui.components.DeepVolumePanel
 import com.example.ui.components.DvrCredentialsSettingsCard
+import com.example.ui.components.EmergencyWhistleSettingsCard
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
 import com.example.ui.theme.TvBorderSubtle
@@ -78,15 +84,26 @@ fun SettingsScreen(
     formState: LoginFormState,
     credentialSaveStatus: CredentialSaveStatus?,
     settings: AppSettings,
+    activeChannels: List<CameraChannel> = emptyList(),
     systemVolume: SystemVolumeState,
     isMotionMonitoringActive: Boolean,
     motionStatusMessage: String?,
+    isWhistlePlaying: Boolean = false,
     onSaveCredentials: (host: String, port: String, username: String, password: String) -> Unit,
     onClearCredentials: () -> Unit,
     onDismissCredentialStatus: () -> Unit,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
     onSetAutoStartPolling: (Boolean) -> Unit,
+    onSetDetectHuman: (Boolean) -> Unit = {},
+    onSetDetectAnimal: (Boolean) -> Unit = {},
+    onSetDetectVehicle: (Boolean) -> Unit = {},
+    onSetDetectGeneralMotion: (Boolean) -> Unit = {},
+    onSetEmergencyWhistleEnabled: (Boolean) -> Unit = {},
+    onSetCameraWhistleEnabled: (Int, Boolean) -> Unit = { _, _ -> },
+    onSetCameraWhistleWindow: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onApplyWhistleWindowToAll: (List<Int>, Int, Int) -> Unit = { _, _, _ -> },
+    onToggleTestWhistle: () -> Unit = {},
     onCyclePollInterval: () -> Unit,
     onTestNotification: () -> Boolean = { false },
     onMasterVolumeChange: (Float) -> Unit,
@@ -217,6 +234,10 @@ fun SettingsScreen(
                             onTogglePush = requestPushToggle,
                             onSetToastAlerts = onSetToastAlerts,
                             onSetAutoStartPolling = onSetAutoStartPolling,
+                            onSetDetectHuman = onSetDetectHuman,
+                            onSetDetectAnimal = onSetDetectAnimal,
+                            onSetDetectVehicle = onSetDetectVehicle,
+                            onSetDetectGeneralMotion = onSetDetectGeneralMotion,
                             onCyclePollInterval = onCyclePollInterval,
                             onTestNotification = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -230,6 +251,18 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        )
+
+                        EmergencyWhistleSettingsCard(
+                            settings = settings,
+                            activeChannels = activeChannels,
+                            fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
+                            isWhistlePlaying = isWhistlePlaying,
+                            onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
+                            onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
+                            onSetCameraWhistleWindow = onSetCameraWhistleWindow,
+                            onApplyWindowToAll = onApplyWhistleWindowToAll,
+                            onToggleTestWhistle = onToggleTestWhistle
                         )
 
                         DeepVolumePanel(
@@ -277,6 +310,10 @@ fun SettingsScreen(
                         onTogglePush = requestPushToggle,
                         onSetToastAlerts = onSetToastAlerts,
                         onSetAutoStartPolling = onSetAutoStartPolling,
+                        onSetDetectHuman = onSetDetectHuman,
+                        onSetDetectAnimal = onSetDetectAnimal,
+                        onSetDetectVehicle = onSetDetectVehicle,
+                        onSetDetectGeneralMotion = onSetDetectGeneralMotion,
                         onCyclePollInterval = onCyclePollInterval,
                         onTestNotification = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -290,6 +327,18 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    )
+
+                    EmergencyWhistleSettingsCard(
+                        settings = settings,
+                        activeChannels = activeChannels,
+                        fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
+                        isWhistlePlaying = isWhistlePlaying,
+                        onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
+                        onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
+                        onSetCameraWhistleWindow = onSetCameraWhistleWindow,
+                        onApplyWindowToAll = onApplyWhistleWindowToAll,
+                        onToggleTestWhistle = onToggleTestWhistle
                     )
 
                     DeepVolumePanel(
@@ -322,6 +371,10 @@ private fun NotificationsSettingsCard(
     onTogglePush: () -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
     onSetAutoStartPolling: (Boolean) -> Unit,
+    onSetDetectHuman: (Boolean) -> Unit,
+    onSetDetectAnimal: (Boolean) -> Unit,
+    onSetDetectVehicle: (Boolean) -> Unit,
+    onSetDetectGeneralMotion: (Boolean) -> Unit,
     onCyclePollInterval: () -> Unit,
     onTestNotification: () -> Unit
 ) {
@@ -334,7 +387,7 @@ private fun NotificationsSettingsCard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Notifications & Motion Detection",
+            text = "Notifications & Smart Motion Detection",
             style = MaterialTheme.typography.titleMedium,
             color = TvPrimary
         )
@@ -350,7 +403,7 @@ private fun NotificationsSettingsCard(
         SettingsToggleRow(
             title = "Push Notifications",
             subtitle = if (settings.pushNotificationsEnabled) {
-                "Enabled — high-priority alerts appear in system notifications when motion is detected"
+                "Enabled — high-priority alerts appear in system notifications"
             } else {
                 "Disabled — background motion push notifications are suppressed"
             },
@@ -362,7 +415,7 @@ private fun NotificationsSettingsCard(
 
         SettingsToggleRow(
             title = "On-Screen Toast Alerts",
-            subtitle = "Show floating Toast notifications on TV & mobile when a camera triggers motion",
+            subtitle = "Show floating Toast notifications on TV & mobile on detection",
             icon = Icons.Rounded.Tv,
             checked = settings.toastAlertsEnabled,
             onToggle = { onSetToastAlerts(!settings.toastAlertsEnabled) },
@@ -371,11 +424,47 @@ private fun NotificationsSettingsCard(
 
         SettingsToggleRow(
             title = "Auto-Start Background Motion Monitor",
-            subtitle = "Begin polling Dahua VideoMotion CGI automatically upon DVR login",
+            subtitle = "Begin polling Dahua AI/SMD CGI automatically upon DVR login",
             icon = Icons.Rounded.Radar,
             checked = settings.autoStartMotionPolling,
             onToggle = { onSetAutoStartPolling(!settings.autoStartMotionPolling) },
             modifier = Modifier.testTag("auto_motion_toggle")
+        )
+
+        SettingsToggleRow(
+            title = "Human Detection (SMD)",
+            subtitle = "Notify when a person is detected by Dahua Smart Motion",
+            icon = Icons.Rounded.DirectionsWalk,
+            checked = settings.detectHuman,
+            onToggle = { onSetDetectHuman(!settings.detectHuman) },
+            modifier = Modifier.testTag("detect_human_toggle")
+        )
+
+        SettingsToggleRow(
+            title = "Animal Detection",
+            subtitle = "Notify when an animal enters the camera view",
+            icon = Icons.Rounded.Pets,
+            checked = settings.detectAnimal,
+            onToggle = { onSetDetectAnimal(!settings.detectAnimal) },
+            modifier = Modifier.testTag("detect_animal_toggle")
+        )
+
+        SettingsToggleRow(
+            title = "Motor / Vehicle Detection (SMD)",
+            subtitle = "Notify when a car, motorcycle, or vehicle is detected",
+            icon = Icons.Rounded.DirectionsCar,
+            checked = settings.detectVehicle,
+            onToggle = { onSetDetectVehicle(!settings.detectVehicle) },
+            modifier = Modifier.testTag("detect_vehicle_toggle")
+        )
+
+        SettingsToggleRow(
+            title = "General Pixel Motion (Insects / All)",
+            subtitle = "Keep OFF to block flying insects & shadows; turn ON only if DVR lacks SMD AI",
+            icon = Icons.Rounded.Sensors,
+            checked = settings.detectGeneralMotion,
+            onToggle = { onSetDetectGeneralMotion(!settings.detectGeneralMotion) },
+            modifier = Modifier.testTag("detect_general_motion_toggle")
         )
 
         Surface(

@@ -600,7 +600,7 @@ fun LiveStreamScreen(
                         }
                         item {
                             TvActionChip(
-                                label = if (isLightOn) "Light: ON" else "Light: OFF",
+                                label = if (isLightOn) "Light: ON" else "Light: OFF (IR)",
                                 icon = if (isLightOn) Icons.Rounded.Lightbulb else Icons.Outlined.Lightbulb,
                                 selected = isLightOn,
                                 highlightAmber = isLightOn,

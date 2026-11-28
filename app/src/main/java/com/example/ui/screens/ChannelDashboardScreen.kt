@@ -1,12 +1,22 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,8 +96,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -100,9 +112,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +128,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -130,6 +150,7 @@ import com.example.data.GridLayoutMode
 import com.example.data.MotionAlertEvent
 import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
+import com.example.data.VideoScaleMode
 import com.example.ui.audio.SystemVolumeState
 import com.example.ui.components.TvActionChip
 import com.example.ui.components.TvPrimaryButton
@@ -147,6 +168,7 @@ import com.example.ui.theme.TvTextMuted
 import com.example.ui.theme.TvTextPrimary
 import com.example.ui.theme.TvTextSecondary
 import com.example.ui.theme.TvWarningAmber
+import kotlinx.coroutines.delay
 
 @Composable
 fun ChannelDashboardScreen(
@@ -176,6 +198,10 @@ fun ChannelDashboardScreen(
     onClearMotionAlerts: () -> Unit,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
+    onSetDetectHuman: (Boolean) -> Unit = {},
+    onSetDetectAnimal: (Boolean) -> Unit = {},
+    onSetDetectVehicle: (Boolean) -> Unit = {},
+    onSetDetectGeneralMotion: (Boolean) -> Unit = {},
     onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
@@ -193,16 +219,67 @@ fun ChannelDashboardScreen(
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findDashboardActivity() }
+
+    val isQuadActive = gridLayoutMode == GridLayoutMode.QUAD_LIVE &&
+        dashboardTab == DashboardTab.HOME &&
+        session != null &&
+        session.channels.isNotEmpty()
+    var isQuadHudVisible by remember { mutableStateOf(true) }
+    var quadInteractionTick by remember { mutableLongStateOf(0L) }
+    val isQuadImmersive = isQuadActive && !isQuadHudVisible
+
+    LaunchedEffect(isQuadActive) {
+        if (isQuadActive) {
+            isQuadHudVisible = true
+            quadInteractionTick++
+        } else {
+            isQuadHudVisible = true
+        }
+    }
+
+    LaunchedEffect(isQuadActive, isQuadHudVisible, quadInteractionTick) {
+        if (isQuadActive && isQuadHudVisible) {
+            delay(5000L)
+            isQuadHudVisible = false
+        }
+    }
+
+    DisposableEffect(isQuadImmersive, view) {
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (isQuadImmersive) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            val disposeWindow = activity?.window
+            if (disposeWindow != null) {
+                WindowCompat.getInsetsController(disposeWindow, view)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
     BackHandler(
         enabled = gridLayoutMode == GridLayoutMode.QUAD_LIVE || dashboardTab != DashboardTab.HOME
     ) {
         when {
+            isQuadImmersive -> {
+                isQuadHudVisible = true
+                quadInteractionTick++
+            }
             gridLayoutMode == GridLayoutMode.QUAD_LIVE -> onToggleGridLayout()
             dashboardTab != DashboardTab.HOME -> onSelectDashboardTab(DashboardTab.HOME)
         }
     }
 
-    val context = LocalContext.current
     var hasPromptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -247,7 +324,25 @@ fun ChannelDashboardScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(TvBackground)
+            .background(if (isQuadImmersive) Color.Black else TvBackground)
+            .onPreviewKeyEvent { event ->
+                if (isQuadActive && event.type == KeyEventType.KeyDown) {
+                    isQuadHudVisible = true
+                    quadInteractionTick++
+                }
+                false
+            }
+            .pointerInput(isQuadActive) {
+                if (isQuadActive) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            isQuadHudVisible = true
+                            quadInteractionTick++
+                        }
+                    }
+                }
+            }
     ) {
         val isCompact = maxWidth < 740.dp
         val isPortraitCompact = maxWidth < 580.dp
@@ -261,22 +356,32 @@ fun ChannelDashboardScreen(
         if (isCompact) {
             // Mobile-first layout matching user's "My Device" screenshot
             Scaffold(
-                containerColor = TvBackground,
+                containerColor = if (isQuadImmersive) Color.Black else TvBackground,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    DashboardBottomBar(
-                        selectedTab = dashboardTab,
-                        hasUnreadAlerts = recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty(),
-                        onSelectTab = onSelectDashboardTab
-                    )
+                    AnimatedVisibility(
+                        visible = !isQuadImmersive,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        DashboardBottomBar(
+                            selectedTab = dashboardTab,
+                            hasUnreadAlerts = recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty(),
+                            onSelectTab = onSelectDashboardTab
+                        )
+                    }
                 }
             ) { innerPadding ->
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(top = 6.dp)
+                        .then(
+                            if (isQuadImmersive) Modifier
+                            else Modifier
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .padding(top = 6.dp)
+                        )
                 ) {
                     DashboardTabHost(
                         session = session,
@@ -299,6 +404,7 @@ fun ChannelDashboardScreen(
                         recentMotionAlerts = recentMotionAlerts,
                         isCompact = true,
                         isPortraitCompact = isPortraitCompact,
+                        isQuadImmersive = isQuadImmersive,
                         firstItemFocusRequester = firstItemFocusRequester,
                         onSelectDashboardTab = onSelectDashboardTab,
                         onSelectChannelFilterTab = onSelectChannelFilterTab,
@@ -308,6 +414,10 @@ fun ChannelDashboardScreen(
                         onClearMotionAlerts = onClearMotionAlerts,
                         onSetPushNotifications = onSetPushNotifications,
                         onSetToastAlerts = onSetToastAlerts,
+                        onSetDetectHuman = onSetDetectHuman,
+                        onSetDetectAnimal = onSetDetectAnimal,
+                        onSetDetectVehicle = onSetDetectVehicle,
+                        onSetDetectGeneralMotion = onSetDetectGeneralMotion,
                         onStepMasterVolume = onStepMasterVolume,
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
@@ -331,70 +441,83 @@ fun ChannelDashboardScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .then(
+                        if (isQuadImmersive) Modifier
+                        else Modifier
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                    )
             ) {
-                NavigationRail(
-                    containerColor = TvSurface,
-                    contentColor = TvTextPrimary,
-                    modifier = Modifier.fillMaxHeight()
+                AnimatedVisibility(
+                    visible = !isQuadImmersive,
+                    enter = fadeIn() + expandHorizontally(),
+                    exit = fadeOut() + shrinkHorizontally()
                 ) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    DashboardTab.entries.forEach { tab ->
-                        val selected = dashboardTab == tab
-                        val icon = when (tab) {
-                            DashboardTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
-                            DashboardTab.EVENTS -> if (selected) Icons.Rounded.Notifications else Icons.Outlined.Notifications
-                            DashboardTab.ME -> if (selected) Icons.Rounded.AccountCircle else Icons.Outlined.Person
-                        }
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { onSelectDashboardTab(tab) },
-                            icon = {
-                                Box {
-                                    Icon(imageVector = icon, contentDescription = tab.label)
-                                    if (tab == DashboardTab.EVENTS &&
-                                        (recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty())
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(TvErrorCrimson)
-                                        )
+                    NavigationRail(
+                        containerColor = TvSurface,
+                        contentColor = TvTextPrimary,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DashboardTab.entries.forEach { tab ->
+                            val selected = dashboardTab == tab
+                            val icon = when (tab) {
+                                DashboardTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+                                DashboardTab.EVENTS -> if (selected) Icons.Rounded.Notifications else Icons.Outlined.Notifications
+                                DashboardTab.ME -> if (selected) Icons.Rounded.AccountCircle else Icons.Outlined.Person
+                            }
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { onSelectDashboardTab(tab) },
+                                icon = {
+                                    Box {
+                                        Icon(imageVector = icon, contentDescription = tab.label)
+                                        if (tab == DashboardTab.EVENTS &&
+                                            (recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty())
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(TvErrorCrimson)
+                                            )
+                                        }
                                     }
-                                }
-                            },
-                            label = { Text(tab.label) },
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = TvPrimary,
+                                    selectedTextColor = TvPrimary,
+                                    indicatorColor = TvPrimaryContainer,
+                                    unselectedIconColor = TvTextSecondary,
+                                    unselectedTextColor = TvTextSecondary
+                                )
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        NavigationRailItem(
+                            selected = false,
+                            onClick = onOpenSettings,
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
+                            label = { Text("Settings") },
                             colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = TvPrimary,
-                                selectedTextColor = TvPrimary,
-                                indicatorColor = TvPrimaryContainer,
                                 unselectedIconColor = TvTextSecondary,
                                 unselectedTextColor = TvTextSecondary
                             )
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    NavigationRailItem(
-                        selected = false,
-                        onClick = onOpenSettings,
-                        icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings") },
-                        colors = NavigationRailItemDefaults.colors(
-                            unselectedIconColor = TvTextSecondary,
-                            unselectedTextColor = TvTextSecondary
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(
+                            horizontal = if (isQuadImmersive) 0.dp else 20.dp,
+                            vertical = if (isQuadImmersive) 0.dp else 12.dp
+                        )
                 ) {
                     DashboardTabHost(
                         session = session,
@@ -417,6 +540,7 @@ fun ChannelDashboardScreen(
                         recentMotionAlerts = recentMotionAlerts,
                         isCompact = false,
                         isPortraitCompact = false,
+                        isQuadImmersive = isQuadImmersive,
                         firstItemFocusRequester = firstItemFocusRequester,
                         onSelectDashboardTab = onSelectDashboardTab,
                         onSelectChannelFilterTab = onSelectChannelFilterTab,
@@ -426,6 +550,10 @@ fun ChannelDashboardScreen(
                         onClearMotionAlerts = onClearMotionAlerts,
                         onSetPushNotifications = onSetPushNotifications,
                         onSetToastAlerts = onSetToastAlerts,
+                        onSetDetectHuman = onSetDetectHuman,
+                        onSetDetectAnimal = onSetDetectAnimal,
+                        onSetDetectVehicle = onSetDetectVehicle,
+                        onSetDetectGeneralMotion = onSetDetectGeneralMotion,
                         onStepMasterVolume = onStepMasterVolume,
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
@@ -536,6 +664,7 @@ private fun DashboardTabHost(
     recentMotionAlerts: List<MotionAlertEvent>,
     isCompact: Boolean,
     isPortraitCompact: Boolean,
+    isQuadImmersive: Boolean,
     firstItemFocusRequester: FocusRequester,
     onSelectDashboardTab: (DashboardTab) -> Unit,
     onSelectChannelFilterTab: (ChannelFilterTab) -> Unit,
@@ -545,6 +674,10 @@ private fun DashboardTabHost(
     onClearMotionAlerts: () -> Unit,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
+    onSetDetectHuman: (Boolean) -> Unit,
+    onSetDetectAnimal: (Boolean) -> Unit,
+    onSetDetectVehicle: (Boolean) -> Unit,
+    onSetDetectGeneralMotion: (Boolean) -> Unit,
     onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
@@ -581,6 +714,7 @@ private fun DashboardTabHost(
                 hasUnreadAlerts = recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty(),
                 isCompact = isCompact,
                 isPortraitCompact = isPortraitCompact,
+                isQuadImmersive = isQuadImmersive,
                 firstItemFocusRequester = firstItemFocusRequester,
                 onSelectChannelFilterTab = onSelectChannelFilterTab,
                 onToggleFavoriteChannel = onToggleFavoriteChannel,
@@ -607,9 +741,14 @@ private fun DashboardTabHost(
                 isMotionMonitoring = isMotionMonitoring,
                 motionStatusMessage = motionStatusMessage,
                 recentAlerts = recentMotionAlerts,
+                appSettings = appSettings,
                 onToggleMotionMonitoring = onToggleMotionMonitoring,
                 onTestNotification = onTestNotification,
                 onClearAlerts = onClearMotionAlerts,
+                onSetDetectHuman = onSetDetectHuman,
+                onSetDetectAnimal = onSetDetectAnimal,
+                onSetDetectVehicle = onSetDetectVehicle,
+                onSetDetectGeneralMotion = onSetDetectGeneralMotion,
                 onOpenChannel = onOpenChannel,
                 onOpenSettings = onOpenSettings
             )
@@ -651,6 +790,7 @@ private fun HomeLiveTabContent(
     hasUnreadAlerts: Boolean,
     isCompact: Boolean,
     isPortraitCompact: Boolean,
+    isQuadImmersive: Boolean,
     firstItemFocusRequester: FocusRequester,
     onSelectChannelFilterTab: (ChannelFilterTab) -> Unit,
     onToggleFavoriteChannel: (Int) -> Unit,
@@ -686,76 +826,88 @@ private fun HomeLiveTabContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (isCompact) 16.dp else 12.dp)
-    ) {
-        // 1. Top Header: "My Device"  [Alert Dot] [+]
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "My Device",
-                style = if (isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
-                color = TvTextPrimary,
-                fontWeight = FontWeight.Medium
+            .padding(
+                horizontal = when {
+                    isQuadImmersive -> 0.dp
+                    isCompact -> 16.dp
+                    else -> 12.dp
+                }
             )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(
-                    onClick = onOpenEventsTab,
+    ) {
+        AnimatedVisibility(
+            visible = !isQuadImmersive,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // 1. Top Header: "My Device"  [Alert Dot] [+]
+                Row(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("header_events_button")
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box {
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = "Motion Events",
-                            tint = TvTextPrimary,
-                            modifier = Modifier.size(23.dp)
-                        )
-                        if (hasUnreadAlerts) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(TvErrorCrimson)
+                    Text(
+                        text = "My Device",
+                        style = if (isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                        color = TvTextPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenEventsTab,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("header_events_button")
+                        ) {
+                            Box {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = "Motion Events",
+                                    tint = TvTextPrimary,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                                if (hasUnreadAlerts) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(TvErrorCrimson)
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onAddDevice,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_device_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddCircleOutline,
+                                contentDescription = "Add Device",
+                                tint = TvTextPrimary,
+                                modifier = Modifier.size(25.dp)
                             )
                         }
                     }
                 }
 
-                IconButton(
-                    onClick = onAddDevice,
+                // 2. Sub-Header Filter & Multi-Window Bar: All  Favorites    [> Multi-Window]  [=]
+                Row(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("add_device_button")
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AddCircleOutline,
-                        contentDescription = "Add Device",
-                        tint = TvTextPrimary,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-            }
-        }
-
-        // 2. Sub-Header Filter & Multi-Window Bar: All  Favorites    [> Multi-Window]  [=]
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(22.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -906,6 +1058,8 @@ private fun HomeLiveTabContent(
                         )
                     }
                 }
+            }
+        }
             }
         }
 
@@ -1289,6 +1443,7 @@ private fun HomeLiveTabContent(
                     quality = globalQuality,
                     forceRtpTcp = forceRtpTcp,
                     isPortraitCompact = isPortraitCompact,
+                    isQuadImmersive = isQuadImmersive,
                     firstTileFocusRequester = firstItemFocusRequester,
                     onOpenChannel = onOpenChannel,
                     onOpenChannelFullscreen = onOpenChannelFullscreen,
@@ -1560,6 +1715,7 @@ private fun QuadLiveView(
     quality: StreamQuality,
     forceRtpTcp: Boolean,
     isPortraitCompact: Boolean,
+    isQuadImmersive: Boolean,
     firstTileFocusRequester: FocusRequester,
     onOpenChannel: (Int) -> Unit,
     onOpenChannelFullscreen: (Int) -> Unit,
@@ -1573,44 +1729,55 @@ private fun QuadLiveView(
     val safePage = quadPageIndex.coerceIn(0, pageCount - 1)
     val startIdx = safePage * perPage
     val visibleChannels = channels.drop(startIdx).take(perPage)
+    val gridSpacing = if (isQuadImmersive) 4.dp else 10.dp
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (isQuadImmersive) Modifier.padding(4.dp) else Modifier)
+    ) {
+        AnimatedVisibility(
+            visible = !isQuadImmersive,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
         ) {
-            Text(
-                text = "CH ${startIdx + 1}–${startIdx + visibleChannels.size} • Double-tap tile for Fullscreen • Hold for audio",
-                style = MaterialTheme.typography.bodySmall,
-                color = TvTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp)
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TvActionChip(
-                    label = quadSplitCount.label,
-                    icon = Icons.Rounded.GridView,
-                    selected = quadSplitCount == QuadSplitCount.NINE,
-                    onClick = onToggleQuadSplitCount
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "CH ${startIdx + 1}–${startIdx + visibleChannels.size} • Double-tap tile for Fullscreen • Hold for audio",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
-                if (pageCount > 1) {
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TvActionChip(
-                        label = "Prev",
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        onClick = onPrevPage
+                        label = quadSplitCount.label,
+                        icon = Icons.Rounded.GridView,
+                        selected = quadSplitCount == QuadSplitCount.NINE,
+                        onClick = onToggleQuadSplitCount
                     )
-                    TvActionChip(
-                        label = "Next (${safePage + 1}/$pageCount)",
-                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                        onClick = onNextPage
-                    )
+                    if (pageCount > 1) {
+                        TvActionChip(
+                            label = "Prev",
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            onClick = onPrevPage
+                        )
+                        TvActionChip(
+                            label = "Next (${safePage + 1}/$pageCount)",
+                            icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            onClick = onNextPage
+                        )
+                    }
                 }
             }
         }
@@ -1620,8 +1787,8 @@ private fun QuadLiveView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isQuadImmersive) 6.dp else 12.dp),
+                contentPadding = PaddingValues(bottom = if (isQuadImmersive) 4.dp else 16.dp)
             ) {
                 items(visibleChannels, key = { it.channelNumber }) { ch ->
                     QuadStreamTile(
@@ -1631,6 +1798,7 @@ private fun QuadLiveView(
                         isAudioActive = quadAudioChannel == ch.channelNumber,
                         volumeLevel = effectiveVolumeFor(ch.channelNumber),
                         forceRtpTcp = forceRtpTcp,
+                        isImmersive = isQuadImmersive,
                         onClick = { onOpenChannel(ch.channelNumber) },
                         onDoubleTap = { onOpenChannelFullscreen(ch.channelNumber) },
                         onToggleAudio = { onToggleTileAudio(ch.channelNumber) },
@@ -1647,14 +1815,14 @@ private fun QuadLiveView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(gridSpacing)
             ) {
                 rows.forEachIndexed { rowIdx, rowChannels ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing)
                     ) {
                         rowChannels.forEachIndexed { colIdx, ch ->
                             val isFirst = rowIdx == 0 && colIdx == 0
@@ -1665,6 +1833,7 @@ private fun QuadLiveView(
                                 isAudioActive = quadAudioChannel == ch.channelNumber,
                                 volumeLevel = effectiveVolumeFor(ch.channelNumber),
                                 forceRtpTcp = forceRtpTcp,
+                                isImmersive = isQuadImmersive,
                                 onClick = { onOpenChannel(ch.channelNumber) },
                                 onDoubleTap = { onOpenChannelFullscreen(ch.channelNumber) },
                                 onToggleAudio = { onToggleTileAudio(ch.channelNumber) },
@@ -1692,18 +1861,20 @@ private fun QuadStreamTile(
     isAudioActive: Boolean,
     volumeLevel: Float,
     forceRtpTcp: Boolean,
+    isImmersive: Boolean,
     onClick: () -> Unit,
     onDoubleTap: () -> Unit,
     onToggleAudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val cornerShape = RoundedCornerShape(if (isImmersive) 6.dp else 14.dp)
 
     Surface(
         onClick = onClick,
         onLongClick = onToggleAudio,
         modifier = modifier.onFocusChanged { isFocused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(14.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape = cornerShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Black,
             contentColor = TvTextPrimary,
@@ -1712,12 +1883,12 @@ private fun QuadStreamTile(
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
-                BorderStroke(if (hasActiveMotion) 2.dp else 1.5.dp, if (hasActiveMotion) TvWarningAmber else TvBorderSubtle),
-                shape = RoundedCornerShape(14.dp)
+                BorderStroke(if (hasActiveMotion) 2.dp else 1.dp, if (hasActiveMotion) TvWarningAmber else TvBorderSubtle),
+                shape = cornerShape
             ),
-            focusedBorder = Border(BorderStroke(3.dp, TvPrimary), shape = RoundedCornerShape(14.dp))
+            focusedBorder = Border(BorderStroke(3.dp, TvPrimary), shape = cornerShape)
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = if (isImmersive) 1.005f else 1.015f)
     ) {
         Box(
             modifier = Modifier
@@ -1735,6 +1906,7 @@ private fun QuadStreamTile(
                 forceRtpTcp = forceRtpTcp,
                 muteAudio = !isAudioActive,
                 volumeLevel = volumeLevel,
+                scaleMode = VideoScaleMode.FILL,
                 compactErrorOverlay = true,
                 modifier = Modifier.fillMaxSize()
             )
@@ -1789,4 +1961,10 @@ private fun QuadStreamTile(
             }
         }
     }
+}
+
+private tailrec fun Context.findDashboardActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findDashboardActivity()
+    else -> null
 }

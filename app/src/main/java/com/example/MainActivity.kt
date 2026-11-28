@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +46,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.MotionAlertEvent
 import com.example.ui.DvrViewModel
+import com.example.ui.components.TvActionChip
 import com.example.ui.screens.ChannelDashboardScreen
 import com.example.ui.screens.DvrLoginScreen
 import com.example.ui.screens.LiveStreamScreen
@@ -115,6 +117,7 @@ fun CamDeckTvApp(
     val recentMotionAlerts by viewModel.recentMotionAlerts.collectAsStateWithLifecycle()
     val credentialSaveStatus by viewModel.credentialSaveStatus.collectAsStateWithLifecycle()
     val cameraLightOnChannels by viewModel.cameraLightOnChannels.collectAsStateWithLifecycle()
+    val isWhistlePlaying by viewModel.isWhistlePlaying.collectAsStateWithLifecycle()
 
     LaunchedEffect(latestMotionAlert) {
         if (latestMotionAlert != null) {
@@ -229,6 +232,10 @@ fun CamDeckTvApp(
                     onClearMotionAlerts = viewModel::clearMotionAlertHistory,
                     onSetPushNotifications = viewModel::setPushNotificationsEnabled,
                     onSetToastAlerts = viewModel::setToastAlertsEnabled,
+                    onSetDetectHuman = viewModel::setDetectHuman,
+                    onSetDetectAnimal = viewModel::setDetectAnimal,
+                    onSetDetectVehicle = viewModel::setDetectVehicle,
+                    onSetDetectGeneralMotion = viewModel::setDetectGeneralMotion,
                     onStepMasterVolume = { delta -> viewModel.stepChannelVolume(null, delta) },
                     onToggleMasterMute = viewModel::toggleMute,
                     onSelectQuadAudioChannel = viewModel::setQuadAudioChannel,
@@ -312,14 +319,25 @@ fun CamDeckTvApp(
                     formState = formState,
                     credentialSaveStatus = credentialSaveStatus,
                     settings = appSettings,
+                    activeChannels = activeSession?.channels.orEmpty(),
                     systemVolume = systemVolume,
                     isMotionMonitoringActive = isMotionMonitoring,
                     motionStatusMessage = motionStatusMessage,
+                    isWhistlePlaying = isWhistlePlaying,
                     onSaveCredentials = viewModel::saveCredentialsFromSettings,
                     onClearCredentials = viewModel::clearSavedCredentials,
                     onDismissCredentialStatus = viewModel::clearCredentialSaveStatus,
                     onSetPushNotifications = viewModel::setPushNotificationsEnabled,
                     onSetToastAlerts = viewModel::setToastAlertsEnabled,
+                    onSetDetectHuman = viewModel::setDetectHuman,
+                    onSetDetectAnimal = viewModel::setDetectAnimal,
+                    onSetDetectVehicle = viewModel::setDetectVehicle,
+                    onSetDetectGeneralMotion = viewModel::setDetectGeneralMotion,
+                    onSetEmergencyWhistleEnabled = viewModel::setEmergencyWhistleEnabled,
+                    onSetCameraWhistleEnabled = viewModel::setCameraWhistleEnabled,
+                    onSetCameraWhistleWindow = viewModel::setCameraWhistleWindow,
+                    onApplyWhistleWindowToAll = viewModel::applyWhistleWindowToChannels,
+                    onToggleTestWhistle = viewModel::toggleTestEmergencyWhistle,
                     onSetAutoStartPolling = viewModel::setAutoStartMotionPolling,
                     onCyclePollInterval = viewModel::cyclePollInterval,
                     onTestNotification = viewModel::sendTestMotionAlert,
@@ -339,7 +357,7 @@ fun CamDeckTvApp(
 
         // In-app motion toast banner respecting safe insets and toastAlertsEnabled
         AnimatedVisibility(
-            visible = latestMotionAlert != null && appSettings.toastAlertsEnabled,
+            visible = (latestMotionAlert != null && appSettings.toastAlertsEnabled) || isWhistlePlaying,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier
@@ -347,15 +365,31 @@ fun CamDeckTvApp(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(end = 24.dp, bottom = 20.dp)
         ) {
-            latestMotionAlert?.let { alert ->
-                MotionToastBanner(alert = alert)
+            val alert = latestMotionAlert
+            if (alert != null) {
+                MotionToastBanner(
+                    alert = alert,
+                    isWhistlePlaying = isWhistlePlaying,
+                    onStopWhistle = viewModel::stopEmergencyWhistle
+                )
+            } else if (isWhistlePlaying) {
+                TvActionChip(
+                    label = "Stop Emergency Whistle",
+                    icon = Icons.Rounded.StopCircle,
+                    highlightAmber = true,
+                    onClick = viewModel::stopEmergencyWhistle
+                )
             }
         }
     }
 }
 
 @Composable
-private fun MotionToastBanner(alert: MotionAlertEvent) {
+private fun MotionToastBanner(
+    alert: MotionAlertEvent,
+    isWhistlePlaying: Boolean,
+    onStopWhistle: () -> Unit
+) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
@@ -381,7 +415,7 @@ private fun MotionToastBanner(alert: MotionAlertEvent) {
         }
         Column {
             Text(
-                text = "Motion Detected",
+                text = "${alert.detectionType} Detected",
                 style = MaterialTheme.typography.labelLarge,
                 color = TvWarningAmber,
                 fontWeight = FontWeight.Bold
@@ -392,9 +426,17 @@ private fun MotionToastBanner(alert: MotionAlertEvent) {
                 color = TvTextPrimary
             )
             Text(
-                text = "Live DVR event alert",
+                text = if (isWhistlePlaying) "Emergency whistle sounding" else "Live DVR event alert",
                 style = MaterialTheme.typography.labelSmall,
                 color = TvTextSecondary
+            )
+        }
+        if (isWhistlePlaying) {
+            TvActionChip(
+                label = "Stop",
+                icon = Icons.Rounded.StopCircle,
+                highlightAmber = true,
+                onClick = onStopWhistle
             )
         }
     }
