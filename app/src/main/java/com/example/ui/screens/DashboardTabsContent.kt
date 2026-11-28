@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -45,7 +46,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,12 +93,28 @@ fun EventsTabContent(
     motionStatusMessage: String?,
     recentAlerts: List<MotionAlertEvent>,
     onToggleMotionMonitoring: () -> Unit,
+    onTestNotification: () -> Boolean,
     onClearAlerts: () -> Unit,
     onOpenChannel: (Int) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val timeFormat = remember { SimpleDateFormat("hh:mm:ss a • MMM d", Locale.getDefault()) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        if (granted) {
+            onTestNotification()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -122,6 +142,25 @@ fun EventsTabContent(
                     onClick = onToggleMotionMonitoring,
                     modifier = Modifier.testTag("events_toggle_monitor_button")
                 )
+                TvActionChip(
+                    label = "Test Alert",
+                    icon = Icons.Rounded.NotificationsActive,
+                    onClick = {
+                        if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            val posted = onTestNotification()
+                            if (!posted) {
+                                Toast.makeText(
+                                    context,
+                                    "Enable Push Notifications in Settings to show system alerts",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("events_test_alert_button")
+                )
                 if (recentAlerts.isNotEmpty()) {
                     TvActionChip(
                         label = "Clear",
@@ -130,6 +169,32 @@ fun EventsTabContent(
                         modifier = Modifier.testTag("events_clear_button")
                     )
                 }
+            }
+        }
+
+        if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TvWarningAmber.copy(alpha = 0.16f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Notification permission is required for Push Alerts on Android.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvWarningAmber,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                TvActionChip(
+                    label = "Allow",
+                    selected = true,
+                    onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                )
             }
         }
 

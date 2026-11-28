@@ -15,6 +15,17 @@ enum class GridLayoutMode(val label: String) {
     QUAD_LIVE("2x2 Quad Live")
 }
 
+enum class VideoScaleMode(val label: String) {
+    FIT("Fit"),
+    ZOOM("Fill"),
+    FILL("Stretch")
+}
+
+enum class QuadSplitCount(val tileCount: Int, val columns: Int, val label: String) {
+    FOUR(4, 2, "4-Split"),
+    NINE(9, 3, "9-Split")
+}
+
 enum class ConnectionMode(val label: String) {
     HTTP_AND_RTSP("Dahua HTTP + RTSP"),
     RTSP_ONLY("RTSP Direct")

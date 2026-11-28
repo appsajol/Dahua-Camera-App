@@ -64,7 +64,10 @@ data object LoginRoute
 data object DashboardRoute
 
 @Serializable
-data class LivePlayerRoute(val channelNumber: Int)
+data class LivePlayerRoute(
+    val channelNumber: Int,
+    val startFullscreen: Boolean = false
+)
 
 @Serializable
 data object SettingsRoute
@@ -96,6 +99,8 @@ fun CamDeckTvApp(
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val lanScanState by viewModel.lanScanState.collectAsStateWithLifecycle()
     val gridLayoutMode by viewModel.gridLayoutMode.collectAsStateWithLifecycle()
+    val quadSplitCount by viewModel.quadSplitCount.collectAsStateWithLifecycle()
+    val videoScaleMode by viewModel.videoScaleMode.collectAsStateWithLifecycle()
     val globalQuality by viewModel.globalQuality.collectAsStateWithLifecycle()
     val forceRtpTcpLive by viewModel.forceRtpTcpLive.collectAsStateWithLifecycle()
     val quadPageIndex by viewModel.quadPageIndex.collectAsStateWithLifecycle()
@@ -109,6 +114,7 @@ fun CamDeckTvApp(
     val latestMotionAlert by viewModel.latestMotionAlert.collectAsStateWithLifecycle()
     val recentMotionAlerts by viewModel.recentMotionAlerts.collectAsStateWithLifecycle()
     val credentialSaveStatus by viewModel.credentialSaveStatus.collectAsStateWithLifecycle()
+    val cameraLightOnChannels by viewModel.cameraLightOnChannels.collectAsStateWithLifecycle()
 
     LaunchedEffect(latestMotionAlert) {
         if (latestMotionAlert != null) {
@@ -198,9 +204,11 @@ fun CamDeckTvApp(
                 }
                 ChannelDashboardScreen(
                     session = session,
+                    savedProfiles = savedProfiles,
                     dashboardTab = dashboardTab,
                     channelFilterTab = channelFilterTab,
                     gridLayoutMode = gridLayoutMode,
+                    quadSplitCount = quadSplitCount,
                     globalQuality = globalQuality,
                     forceRtpTcp = forceRtpTcpLive,
                     quadPageIndex = quadPageIndex,
@@ -217,6 +225,7 @@ fun CamDeckTvApp(
                     onSelectChannelFilterTab = viewModel::setChannelFilterTab,
                     onToggleFavoriteChannel = viewModel::toggleFavoriteChannel,
                     onToggleMotionMonitoring = viewModel::toggleMotionMonitoring,
+                    onTestNotification = viewModel::sendTestMotionAlert,
                     onClearMotionAlerts = viewModel::clearMotionAlertHistory,
                     onSetPushNotifications = viewModel::setPushNotificationsEnabled,
                     onSetToastAlerts = viewModel::setToastAlertsEnabled,
@@ -229,6 +238,7 @@ fun CamDeckTvApp(
                             launchSingleTop = true
                         }
                     },
+                    onSwitchProfile = viewModel::switchToSavedProfile,
                     onOpenSettings = {
                         viewModel.refreshSystemVolume()
                         navController.navigate(SettingsRoute) {
@@ -236,11 +246,17 @@ fun CamDeckTvApp(
                         }
                     },
                     onOpenChannel = { channelNumber ->
-                        navController.navigate(LivePlayerRoute(channelNumber)) {
+                        navController.navigate(LivePlayerRoute(channelNumber, startFullscreen = false)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenChannelFullscreen = { channelNumber ->
+                        navController.navigate(LivePlayerRoute(channelNumber, startFullscreen = true)) {
                             launchSingleTop = true
                         }
                     },
                     onToggleGridLayout = viewModel::toggleGridLayout,
+                    onToggleQuadSplitCount = viewModel::toggleQuadSplitCount,
                     onToggleQuality = viewModel::toggleGlobalQuality,
                     onPrevQuadPage = { viewModel.prevQuadPage(session?.channels?.size ?: 0) },
                     onNextQuadPage = { viewModel.nextQuadPage(session?.channels?.size ?: 0) },
@@ -264,6 +280,9 @@ fun CamDeckTvApp(
                         initialChannelNumber = route.channelNumber,
                         initialQuality = globalQuality,
                         forceRtpTcp = forceRtpTcpLive,
+                        videoScaleMode = videoScaleMode,
+                        startFullscreen = route.startFullscreen,
+                        cameraLightOnChannels = cameraLightOnChannels,
                         appSettings = appSettings,
                         systemVolume = systemVolume,
                         onSetChannelVolume = viewModel::setChannelVolume,
@@ -274,6 +293,8 @@ fun CamDeckTvApp(
                         onStepSystemVolume = viewModel::stepSystemVolume,
                         onToggleSystemMute = viewModel::toggleSystemMute,
                         onToggleTransport = viewModel::toggleForceRtpTcpLive,
+                        onCycleVideoScaleMode = viewModel::cycleVideoScaleMode,
+                        onToggleCameraLight = viewModel::toggleCameraLight,
                         onSendPtz = viewModel::sendPtz,
                         onOpenSettings = {
                             viewModel.refreshSystemVolume()
@@ -301,6 +322,7 @@ fun CamDeckTvApp(
                     onSetToastAlerts = viewModel::setToastAlertsEnabled,
                     onSetAutoStartPolling = viewModel::setAutoStartMotionPolling,
                     onCyclePollInterval = viewModel::cyclePollInterval,
+                    onTestNotification = viewModel::sendTestMotionAlert,
                     onMasterVolumeChange = viewModel::setMasterVolume,
                     onStepMasterVolume = { delta -> viewModel.stepChannelVolume(null, delta) },
                     onToggleMasterMute = viewModel::toggleMute,

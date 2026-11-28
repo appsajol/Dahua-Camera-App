@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,6 +88,7 @@ fun SettingsScreen(
     onSetToastAlerts: (Boolean) -> Unit,
     onSetAutoStartPolling: (Boolean) -> Unit,
     onCyclePollInterval: () -> Unit,
+    onTestNotification: () -> Boolean = { false },
     onMasterVolumeChange: (Float) -> Unit,
     onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
@@ -215,7 +217,19 @@ fun SettingsScreen(
                             onTogglePush = requestPushToggle,
                             onSetToastAlerts = onSetToastAlerts,
                             onSetAutoStartPolling = onSetAutoStartPolling,
-                            onCyclePollInterval = onCyclePollInterval
+                            onCyclePollInterval = onCyclePollInterval,
+                            onTestNotification = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    val posted = onTestNotification()
+                                    if (!posted && !settings.pushNotificationsEnabled) {
+                                        Toast.makeText(context, "Turn ON Push Notifications first to test", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
                         )
 
                         DeepVolumePanel(
@@ -263,7 +277,19 @@ fun SettingsScreen(
                         onTogglePush = requestPushToggle,
                         onSetToastAlerts = onSetToastAlerts,
                         onSetAutoStartPolling = onSetAutoStartPolling,
-                        onCyclePollInterval = onCyclePollInterval
+                        onCyclePollInterval = onCyclePollInterval,
+                        onTestNotification = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                val posted = onTestNotification()
+                                if (!posted && !settings.pushNotificationsEnabled) {
+                                    Toast.makeText(context, "Turn ON Push Notifications first to test", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     )
 
                     DeepVolumePanel(
@@ -296,7 +322,8 @@ private fun NotificationsSettingsCard(
     onTogglePush: () -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
     onSetAutoStartPolling: (Boolean) -> Unit,
-    onCyclePollInterval: () -> Unit
+    onCyclePollInterval: () -> Unit,
+    onTestNotification: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -404,6 +431,16 @@ private fun NotificationsSettingsCard(
                 )
             }
         }
+
+        TvActionChip(
+            label = "Send Test Notification",
+            icon = Icons.Rounded.NotificationsActive,
+            selected = settings.pushNotificationsEnabled,
+            onClick = onTestNotification,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_test_notification_button")
+        )
     }
 }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Home
@@ -61,6 +64,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Sd
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
@@ -86,6 +90,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +100,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -118,9 +124,11 @@ import com.example.data.AppSettings
 import com.example.data.CameraChannel
 import com.example.data.ChannelFilterTab
 import com.example.data.DashboardTab
+import com.example.data.DvrConnectionConfig
 import com.example.data.DvrSession
 import com.example.data.GridLayoutMode
 import com.example.data.MotionAlertEvent
+import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
 import com.example.ui.audio.SystemVolumeState
 import com.example.ui.components.TvActionChip
@@ -143,9 +151,11 @@ import com.example.ui.theme.TvWarningAmber
 @Composable
 fun ChannelDashboardScreen(
     session: DvrSession?,
+    savedProfiles: List<DvrConnectionConfig>,
     dashboardTab: DashboardTab,
     channelFilterTab: ChannelFilterTab,
     gridLayoutMode: GridLayoutMode,
+    quadSplitCount: QuadSplitCount,
     globalQuality: StreamQuality,
     forceRtpTcp: Boolean,
     quadPageIndex: Int,
@@ -162,6 +172,7 @@ fun ChannelDashboardScreen(
     onSelectChannelFilterTab: (ChannelFilterTab) -> Unit,
     onToggleFavoriteChannel: (Int) -> Unit,
     onToggleMotionMonitoring: () -> Unit,
+    onTestNotification: () -> Boolean,
     onClearMotionAlerts: () -> Unit,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
@@ -169,9 +180,12 @@ fun ChannelDashboardScreen(
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
     onAddDevice: () -> Unit,
+    onSwitchProfile: (DvrConnectionConfig) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChannel: (Int) -> Unit,
+    onOpenChannelFullscreen: (Int) -> Unit,
     onToggleGridLayout: () -> Unit,
+    onToggleQuadSplitCount: () -> Unit,
     onToggleQuality: () -> Unit,
     onPrevQuadPage: () -> Unit,
     onNextQuadPage: () -> Unit,
@@ -189,10 +203,32 @@ fun ChannelDashboardScreen(
     }
 
     val context = LocalContext.current
+    var hasPromptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         onToggleMotionMonitoring()
+    }
+
+    val autoNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && session != null && appSettings.pushNotificationsEnabled && !isMotionMonitoring) {
+            onToggleMotionMonitoring()
+        }
+    }
+
+    LaunchedEffect(session?.config?.host, appSettings.pushNotificationsEnabled) {
+        if (session != null &&
+            appSettings.pushNotificationsEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPromptedNotificationPermission &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            hasPromptedNotificationPermission = true
+            autoNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val firstItemFocusRequester = remember { FocusRequester() }
@@ -244,9 +280,11 @@ fun ChannelDashboardScreen(
                 ) {
                     DashboardTabHost(
                         session = session,
+                        savedProfiles = savedProfiles,
                         dashboardTab = dashboardTab,
                         channelFilterTab = channelFilterTab,
                         gridLayoutMode = gridLayoutMode,
+                        quadSplitCount = quadSplitCount,
                         globalQuality = globalQuality,
                         forceRtpTcp = forceRtpTcp,
                         quadPageIndex = quadPageIndex,
@@ -266,6 +304,7 @@ fun ChannelDashboardScreen(
                         onSelectChannelFilterTab = onSelectChannelFilterTab,
                         onToggleFavoriteChannel = onToggleFavoriteChannel,
                         onToggleMotionMonitoring = toggleMotionWithPermission,
+                        onTestNotification = onTestNotification,
                         onClearMotionAlerts = onClearMotionAlerts,
                         onSetPushNotifications = onSetPushNotifications,
                         onSetToastAlerts = onSetToastAlerts,
@@ -273,9 +312,12 @@ fun ChannelDashboardScreen(
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
                         onAddDevice = onAddDevice,
+                        onSwitchProfile = onSwitchProfile,
                         onOpenSettings = onOpenSettings,
                         onOpenChannel = onOpenChannel,
+                        onOpenChannelFullscreen = onOpenChannelFullscreen,
                         onToggleGridLayout = onToggleGridLayout,
+                        onToggleQuadSplitCount = onToggleQuadSplitCount,
                         onToggleQuality = onToggleQuality,
                         onPrevQuadPage = onPrevQuadPage,
                         onNextQuadPage = onNextQuadPage,
@@ -356,9 +398,11 @@ fun ChannelDashboardScreen(
                 ) {
                     DashboardTabHost(
                         session = session,
+                        savedProfiles = savedProfiles,
                         dashboardTab = dashboardTab,
                         channelFilterTab = channelFilterTab,
                         gridLayoutMode = gridLayoutMode,
+                        quadSplitCount = quadSplitCount,
                         globalQuality = globalQuality,
                         forceRtpTcp = forceRtpTcp,
                         quadPageIndex = quadPageIndex,
@@ -378,6 +422,7 @@ fun ChannelDashboardScreen(
                         onSelectChannelFilterTab = onSelectChannelFilterTab,
                         onToggleFavoriteChannel = onToggleFavoriteChannel,
                         onToggleMotionMonitoring = toggleMotionWithPermission,
+                        onTestNotification = onTestNotification,
                         onClearMotionAlerts = onClearMotionAlerts,
                         onSetPushNotifications = onSetPushNotifications,
                         onSetToastAlerts = onSetToastAlerts,
@@ -385,9 +430,12 @@ fun ChannelDashboardScreen(
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
                         onAddDevice = onAddDevice,
+                        onSwitchProfile = onSwitchProfile,
                         onOpenSettings = onOpenSettings,
                         onOpenChannel = onOpenChannel,
+                        onOpenChannelFullscreen = onOpenChannelFullscreen,
                         onToggleGridLayout = onToggleGridLayout,
+                        onToggleQuadSplitCount = onToggleQuadSplitCount,
                         onToggleQuality = onToggleQuality,
                         onPrevQuadPage = onPrevQuadPage,
                         onNextQuadPage = onNextQuadPage,
@@ -469,9 +517,11 @@ private fun DashboardBottomBar(
 @Composable
 private fun DashboardTabHost(
     session: DvrSession?,
+    savedProfiles: List<DvrConnectionConfig>,
     dashboardTab: DashboardTab,
     channelFilterTab: ChannelFilterTab,
     gridLayoutMode: GridLayoutMode,
+    quadSplitCount: QuadSplitCount,
     globalQuality: StreamQuality,
     forceRtpTcp: Boolean,
     quadPageIndex: Int,
@@ -491,6 +541,7 @@ private fun DashboardTabHost(
     onSelectChannelFilterTab: (ChannelFilterTab) -> Unit,
     onToggleFavoriteChannel: (Int) -> Unit,
     onToggleMotionMonitoring: () -> Unit,
+    onTestNotification: () -> Boolean,
     onClearMotionAlerts: () -> Unit,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
@@ -498,9 +549,12 @@ private fun DashboardTabHost(
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
     onAddDevice: () -> Unit,
+    onSwitchProfile: (DvrConnectionConfig) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChannel: (Int) -> Unit,
+    onOpenChannelFullscreen: (Int) -> Unit,
     onToggleGridLayout: () -> Unit,
+    onToggleQuadSplitCount: () -> Unit,
     onToggleQuality: () -> Unit,
     onPrevQuadPage: () -> Unit,
     onNextQuadPage: () -> Unit,
@@ -511,8 +565,10 @@ private fun DashboardTabHost(
         DashboardTab.HOME -> {
             HomeLiveTabContent(
                 session = session,
+                savedProfiles = savedProfiles,
                 channelFilterTab = channelFilterTab,
                 gridLayoutMode = gridLayoutMode,
+                quadSplitCount = quadSplitCount,
                 globalQuality = globalQuality,
                 forceRtpTcp = forceRtpTcp,
                 quadPageIndex = quadPageIndex,
@@ -532,9 +588,12 @@ private fun DashboardTabHost(
                 onOpenEventsTab = { onSelectDashboardTab(DashboardTab.EVENTS) },
                 onSelectQuadAudioChannel = onSelectQuadAudioChannel,
                 onAddDevice = onAddDevice,
+                onSwitchProfile = onSwitchProfile,
                 onOpenSettings = onOpenSettings,
                 onOpenChannel = onOpenChannel,
+                onOpenChannelFullscreen = onOpenChannelFullscreen,
                 onToggleGridLayout = onToggleGridLayout,
+                onToggleQuadSplitCount = onToggleQuadSplitCount,
                 onToggleQuality = onToggleQuality,
                 onPrevQuadPage = onPrevQuadPage,
                 onNextQuadPage = onNextQuadPage,
@@ -549,6 +608,7 @@ private fun DashboardTabHost(
                 motionStatusMessage = motionStatusMessage,
                 recentAlerts = recentMotionAlerts,
                 onToggleMotionMonitoring = onToggleMotionMonitoring,
+                onTestNotification = onTestNotification,
                 onClearAlerts = onClearMotionAlerts,
                 onOpenChannel = onOpenChannel,
                 onOpenSettings = onOpenSettings
@@ -575,8 +635,10 @@ private fun DashboardTabHost(
 @Composable
 private fun HomeLiveTabContent(
     session: DvrSession?,
+    savedProfiles: List<DvrConnectionConfig>,
     channelFilterTab: ChannelFilterTab,
     gridLayoutMode: GridLayoutMode,
+    quadSplitCount: QuadSplitCount,
     globalQuality: StreamQuality,
     forceRtpTcp: Boolean,
     quadPageIndex: Int,
@@ -596,9 +658,12 @@ private fun HomeLiveTabContent(
     onOpenEventsTab: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
     onAddDevice: () -> Unit,
+    onSwitchProfile: (DvrConnectionConfig) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChannel: (Int) -> Unit,
+    onOpenChannelFullscreen: (Int) -> Unit,
     onToggleGridLayout: () -> Unit,
+    onToggleQuadSplitCount: () -> Unit,
     onToggleQuality: () -> Unit,
     onPrevQuadPage: () -> Unit,
     onNextQuadPage: () -> Unit,
@@ -860,6 +925,23 @@ private fun HomeLiveTabContent(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    if (savedProfiles.size > 1 || (session == null && savedProfiles.isNotEmpty())) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(savedProfiles, key = { it.id }) { profile ->
+                                val isActive = session?.config?.id == profile.id || session?.config?.host == profile.host
+                                TvActionChip(
+                                    label = profile.displayTitle,
+                                    icon = Icons.Rounded.Router,
+                                    selected = isActive,
+                                    onClick = { onSwitchProfile(profile) }
+                                )
+                            }
+                        }
+                    }
+
                     if (session == null) {
                         Column(
                             modifier = Modifier
@@ -1097,15 +1179,16 @@ private fun HomeLiveTabContent(
                                     ) {
                                         rowChannels.forEachIndexed { colIdx, channel ->
                                             val isFirst = rowIdx == 0 && colIdx == 0
-                                            ChannelThumbnailTile(
-                                                channel = channel,
-                                                isFavorite = channel.channelNumber in appSettings.favoriteChannels,
-                                                hasActiveMotion = channel.channelNumber in activeMotionChannels,
-                                                snapshotRefreshTick = snapshotRefreshTick,
-                                                snapshotImageLoader = snapshotImageLoader,
-                                                onClick = { onOpenChannel(channel.channelNumber) },
-                                                onToggleFavorite = { onToggleFavoriteChannel(channel.channelNumber) },
-                                                onOpenSettings = onOpenSettings,
+                                             ChannelThumbnailTile(
+                                                 channel = channel,
+                                                 isFavorite = channel.channelNumber in appSettings.favoriteChannels,
+                                                 hasActiveMotion = channel.channelNumber in activeMotionChannels,
+                                                 snapshotRefreshTick = snapshotRefreshTick,
+                                                 snapshotImageLoader = snapshotImageLoader,
+                                                 onClick = { onOpenChannel(channel.channelNumber) },
+                                                 onDoubleTap = { onOpenChannelFullscreen(channel.channelNumber) },
+                                                 onToggleFavorite = { onToggleFavoriteChannel(channel.channelNumber) },
+                                                 onOpenSettings = onOpenSettings,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .then(
@@ -1199,6 +1282,7 @@ private fun HomeLiveTabContent(
                 QuadLiveView(
                     channels = activeChannels,
                     activeMotionChannels = activeMotionChannels,
+                    quadSplitCount = quadSplitCount,
                     quadPageIndex = quadPageIndex,
                     quadAudioChannel = quadAudioChannel,
                     effectiveVolumeFor = { ch -> appSettings.effectiveVolumeFor(ch) },
@@ -1207,7 +1291,9 @@ private fun HomeLiveTabContent(
                     isPortraitCompact = isPortraitCompact,
                     firstTileFocusRequester = firstItemFocusRequester,
                     onOpenChannel = onOpenChannel,
+                    onOpenChannelFullscreen = onOpenChannelFullscreen,
                     onToggleTileAudio = onSelectQuadAudioChannel,
+                    onToggleQuadSplitCount = onToggleQuadSplitCount,
                     onPrevPage = onPrevQuadPage,
                     onNextPage = onNextQuadPage
                 )
@@ -1224,6 +1310,7 @@ private fun ChannelThumbnailTile(
     snapshotRefreshTick: Long,
     snapshotImageLoader: ImageLoader?,
     onClick: () -> Unit,
+    onDoubleTap: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -1266,6 +1353,12 @@ private fun ChannelThumbnailTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
+                    .pointerInput(channel.channelNumber) {
+                        detectTapGestures(
+                            onTap = { onClick() },
+                            onDoubleTap = { onDoubleTap() }
+                        )
+                    }
             ) {
                 if (!channel.snapshotUrl.isNullOrBlank() && snapshotImageLoader != null) {
                     val snapshotReq = remember(channel.snapshotUrl, snapshotRefreshTick) {
@@ -1390,6 +1483,14 @@ private fun ChannelThumbnailTile(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("Watch Fullscreen", color = TvTextPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = TvPrimary) },
+                        onClick = {
+                            showChannelMenu = false
+                            onDoubleTap()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = {
                             Text(
                                 text = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
@@ -1452,6 +1553,7 @@ private fun ChannelPlaceholderArtwork(
 private fun QuadLiveView(
     channels: List<CameraChannel>,
     activeMotionChannels: Set<Int>,
+    quadSplitCount: QuadSplitCount,
     quadPageIndex: Int,
     quadAudioChannel: Int?,
     effectiveVolumeFor: (Int) -> Float,
@@ -1460,14 +1562,17 @@ private fun QuadLiveView(
     isPortraitCompact: Boolean,
     firstTileFocusRequester: FocusRequester,
     onOpenChannel: (Int) -> Unit,
+    onOpenChannelFullscreen: (Int) -> Unit,
     onToggleTileAudio: (Int) -> Unit,
+    onToggleQuadSplitCount: () -> Unit,
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit
 ) {
-    val pageCount = ((channels.size - 1).coerceAtLeast(0) / 4) + 1
+    val perPage = quadSplitCount.tileCount
+    val pageCount = ((channels.size - 1).coerceAtLeast(0) / perPage) + 1
     val safePage = quadPageIndex.coerceIn(0, pageCount - 1)
-    val startIdx = safePage * 4
-    val visibleChannels = channels.drop(startIdx).take(4)
+    val startIdx = safePage * perPage
+    val visibleChannels = channels.drop(startIdx).take(perPage)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1478,23 +1583,31 @@ private fun QuadLiveView(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Multi-Window • CH ${startIdx + 1}–${startIdx + visibleChannels.size} • Hold tile for audio",
+                text = "CH ${startIdx + 1}–${startIdx + visibleChannels.size} • Double-tap tile for Fullscreen • Hold for audio",
                 style = MaterialTheme.typography.bodySmall,
                 color = TvTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
             )
 
-            if (pageCount > 1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TvActionChip(
+                    label = quadSplitCount.label,
+                    icon = Icons.Rounded.GridView,
+                    selected = quadSplitCount == QuadSplitCount.NINE,
+                    onClick = onToggleQuadSplitCount
+                )
+                if (pageCount > 1) {
                     TvActionChip(
-                        label = "Prev 4",
+                        label = "Prev",
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         onClick = onPrevPage
                     )
                     TvActionChip(
-                        label = "Next 4 (${safePage + 1}/$pageCount)",
+                        label = "Next (${safePage + 1}/$pageCount)",
                         icon = Icons.AutoMirrored.Rounded.ArrowForward,
                         onClick = onNextPage
                     )
@@ -1519,6 +1632,7 @@ private fun QuadLiveView(
                         volumeLevel = effectiveVolumeFor(ch.channelNumber),
                         forceRtpTcp = forceRtpTcp,
                         onClick = { onOpenChannel(ch.channelNumber) },
+                        onDoubleTap = { onOpenChannelFullscreen(ch.channelNumber) },
                         onToggleAudio = { onToggleTileAudio(ch.channelNumber) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1527,50 +1641,23 @@ private fun QuadLiveView(
                 }
             }
         } else {
+            val cols = quadSplitCount.columns
+            val rows = visibleChannels.chunked(cols)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val topRow = visibleChannels.take(2)
-                val bottomRow = visibleChannels.drop(2).take(2)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    topRow.forEachIndexed { idx, ch ->
-                        QuadStreamTile(
-                            channel = ch,
-                            quality = quality,
-                            hasActiveMotion = ch.channelNumber in activeMotionChannels,
-                            isAudioActive = quadAudioChannel == ch.channelNumber,
-                            volumeLevel = effectiveVolumeFor(ch.channelNumber),
-                            forceRtpTcp = forceRtpTcp,
-                            onClick = { onOpenChannel(ch.channelNumber) },
-                            onToggleAudio = { onToggleTileAudio(ch.channelNumber) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .then(if (idx == 0) Modifier.focusRequester(firstTileFocusRequester) else Modifier)
-                        )
-                    }
-                    if (topRow.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-
-                if (bottomRow.isNotEmpty()) {
+                rows.forEachIndexed { rowIdx, rowChannels ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        bottomRow.forEach { ch ->
+                        rowChannels.forEachIndexed { colIdx, ch ->
+                            val isFirst = rowIdx == 0 && colIdx == 0
                             QuadStreamTile(
                                 channel = ch,
                                 quality = quality,
@@ -1579,13 +1666,15 @@ private fun QuadLiveView(
                                 volumeLevel = effectiveVolumeFor(ch.channelNumber),
                                 forceRtpTcp = forceRtpTcp,
                                 onClick = { onOpenChannel(ch.channelNumber) },
+                                onDoubleTap = { onOpenChannelFullscreen(ch.channelNumber) },
                                 onToggleAudio = { onToggleTileAudio(ch.channelNumber) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
+                                    .then(if (isFirst) Modifier.focusRequester(firstTileFocusRequester) else Modifier)
                             )
                         }
-                        if (bottomRow.size == 1) {
+                        repeat(cols - rowChannels.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
@@ -1604,6 +1693,7 @@ private fun QuadStreamTile(
     volumeLevel: Float,
     forceRtpTcp: Boolean,
     onClick: () -> Unit,
+    onDoubleTap: () -> Unit,
     onToggleAudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1629,7 +1719,17 @@ private fun QuadStreamTile(
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(channel.channelNumber) {
+                    detectTapGestures(
+                        onTap = { onClick() },
+                        onDoubleTap = { onDoubleTap() },
+                        onLongPress = { onToggleAudio() }
+                    )
+                }
+        ) {
             RtspVideoSurface(
                 rtspUrl = channel.streamUrl(quality),
                 forceRtpTcp = forceRtpTcp,

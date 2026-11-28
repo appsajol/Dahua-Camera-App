@@ -197,12 +197,13 @@ class DahuaDvrRepository {
         session: DvrSession,
         channel: Int,
         command: PtzCommand,
-        start: Boolean
+        start: Boolean,
+        appContext: Context? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (!session.httpApiAvailable) return@withContext false
         val action = if (start) "start" else "stop"
         val url = "${session.config.buildHttpBaseUrl()}/cgi-bin/ptz.cgi?action=$action&channel=$channel&code=${command.code}&arg1=0&arg2=3&arg3=0"
-        val client = createAuthenticatedHttpClient(session.config)
+        val client = createAuthenticatedHttpClient(session.config, appContext)
         val request = Request.Builder().url(url).get().build()
         try {
             client.newCall(request).execute().use { it.isSuccessful }
@@ -211,13 +212,61 @@ class DahuaDvrRepository {
         }
     }
 
+    suspend fun setCameraLight(
+        session: DvrSession,
+        channel: Int,
+        enabled: Boolean,
+        appContext: Context? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (session.config.host.isBlank()) return@withContext false
+        val client = createAuthenticatedHttpClient(session.config, appContext)
+            .newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .build()
+        val baseUrl = session.config.buildHttpBaseUrl()
+        val candidateUrls = buildCameraLightUrls(baseUrl = baseUrl, channel = channel, enabled = enabled)
+
+        for (url in candidateUrls) {
+            val request = Request.Builder().url(url).get().build()
+            val accepted = try {
+                client.newCall(request).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    resp.isSuccessful && !body.contains("Error", ignoreCase = true)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (accepted) return@withContext true
+        }
+        false
+    }
+
     suspend fun pollActiveMotionChannels(
         client: OkHttpClient,
         config: DvrConnectionConfig
     ): Result<Set<Int>> = withContext(Dispatchers.IO) {
-        val url = "${config.buildHttpBaseUrl()}/cgi-bin/eventManager.cgi?action=getEventIndexes&code=VideoMotion"
+        val baseUrl = config.buildHttpBaseUrl()
+        val primaryUrl = "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=VideoMotion"
+        val primaryResult = executeMotionPollRequest(client, primaryUrl)
+        if (primaryResult.isSuccess) {
+            return@withContext primaryResult
+        }
+        val primaryError = primaryResult.exceptionOrNull()
+        if (primaryError is SecurityException) {
+            return@withContext primaryResult
+        }
+        val fallbackUrl = "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=All"
+        val fallbackResult = executeMotionPollRequest(client, fallbackUrl)
+        if (fallbackResult.isSuccess) fallbackResult else primaryResult
+    }
+
+    private fun executeMotionPollRequest(
+        client: OkHttpClient,
+        url: String
+    ): Result<Set<Int>> {
         val request = Request.Builder().url(url).get().build()
-        try {
+        return try {
             client.newCall(request).execute().use { resp ->
                 when {
                     resp.code == 401 || resp.code == 403 -> {
@@ -355,6 +404,30 @@ class DahuaDvrRepository {
                 }
             }
             return channels
+        }
+
+        /**
+         * Builds ordered Dahua HTTP CGI candidate URLs to turn a camera's white light /
+         * motion illuminator ON or OFF across HDCVI XVR (coaxControlIO) and IP/NVR (Lighting / Lighting_V2) models.
+         */
+        fun buildCameraLightUrls(baseUrl: String, channel: Int, enabled: Boolean): List<String> {
+            val zeroBased = (channel - 1).coerceAtLeast(0)
+            return if (enabled) {
+                listOf(
+                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=1",
+                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=1",
+                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Manual&Lighting[$zeroBased][0].MiddleLight[0].Light=100",
+                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].Mode=ForceOn"
+                )
+            } else {
+                listOf(
+                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=2",
+                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=0",
+                    "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=2",
+                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Off",
+                    "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].Mode=Off"
+                )
+            }
         }
     }
 }

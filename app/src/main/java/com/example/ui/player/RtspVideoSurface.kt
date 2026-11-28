@@ -1,7 +1,9 @@
 package com.example.ui.player
 
+import android.graphics.Bitmap
 import android.media.audiofx.LoudnessEnhancer
 import android.view.LayoutInflater
+import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,8 +45,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.data.VideoScaleMode
 import com.example.ui.theme.TvErrorCrimson
 import com.example.ui.theme.TvPrimary
 import com.example.ui.theme.TvTextSecondary
@@ -64,15 +68,20 @@ fun RtspVideoSurface(
     reconnectTrigger: Int = 0,
     muteAudio: Boolean = false,
     volumeLevel: Float = 1.0f, // 0.0f..2.0f (>1.0f applies LoudnessEnhancer gain boost)
+    scaleMode: VideoScaleMode = VideoScaleMode.FIT,
+    isPaused: Boolean = false,
+    captureSnapshotTrigger: Int = 0,
     compactErrorOverlay: Boolean = false,
     onStateChanged: (StreamPlaybackState) -> Unit = {},
     onAudioAvailabilityChanged: (Boolean) -> Unit = {},
+    onSnapshotCaptured: (Bitmap?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var playbackState by remember { mutableStateOf<StreamPlaybackState>(StreamPlaybackState.Connecting) }
     var videoResolution by remember { mutableStateOf(0 to 0) }
     var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     val exoPlayer = remember(context) {
         val loadControl = DefaultLoadControl.Builder()
@@ -188,7 +197,25 @@ fun RtspVideoSurface(
         val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = !isPaused
+    }
+
+    LaunchedEffect(isPaused) {
+        exoPlayer.playWhenReady = !isPaused
+    }
+
+    LaunchedEffect(captureSnapshotTrigger) {
+        if (captureSnapshotTrigger > 0) {
+            val textureView = playerViewRef?.videoSurfaceView as? TextureView
+            val bitmap = runCatching { textureView?.bitmap }.getOrNull()
+            onSnapshotCaptured(bitmap)
+        }
+    }
+
+    val targetResizeMode = when (scaleMode) {
+        VideoScaleMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        VideoScaleMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        VideoScaleMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
     }
 
     Box(
@@ -204,12 +231,21 @@ fun RtspVideoSurface(
                     false
                 ) as PlayerView
                 view.player = exoPlayer
+                view.resizeMode = targetResizeMode
+                view.isClickable = false
+                view.isFocusable = false
+                view.isFocusableInTouchMode = false
+                playerViewRef = view
                 view
             },
             update = { view ->
                 if (view.player !== exoPlayer) {
                     view.player = exoPlayer
                 }
+                if (view.resizeMode != targetResizeMode) {
+                    view.resizeMode = targetResizeMode
+                }
+                playerViewRef = view
             }
         )
 

@@ -21,7 +21,9 @@ import com.example.data.LanScanState
 import com.example.data.LocalNetworkScanner
 import com.example.data.MotionAlertEvent
 import com.example.data.PtzCommand
+import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
+import com.example.data.VideoScaleMode
 import com.example.service.DahuaMotionPollingService
 import com.example.service.MotionMonitorBus
 import com.example.ui.audio.SystemVolumeController
@@ -89,6 +91,12 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     private val _gridLayoutMode = MutableStateFlow(GridLayoutMode.CHANNEL_GRID)
     val gridLayoutMode: StateFlow<GridLayoutMode> = _gridLayoutMode.asStateFlow()
 
+    private val _quadSplitCount = MutableStateFlow(QuadSplitCount.FOUR)
+    val quadSplitCount: StateFlow<QuadSplitCount> = _quadSplitCount.asStateFlow()
+
+    private val _videoScaleMode = MutableStateFlow(VideoScaleMode.FIT)
+    val videoScaleMode: StateFlow<VideoScaleMode> = _videoScaleMode.asStateFlow()
+
     private val _globalQuality = MutableStateFlow(StreamQuality.SUB)
     val globalQuality: StateFlow<StreamQuality> = _globalQuality.asStateFlow()
 
@@ -113,6 +121,9 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     private val _credentialSaveStatus = MutableStateFlow<CredentialSaveStatus?>(null)
     val credentialSaveStatus: StateFlow<CredentialSaveStatus?> = _credentialSaveStatus.asStateFlow()
 
+    private val _cameraLightOnChannels = MutableStateFlow<Set<Int>>(emptySet())
+    val cameraLightOnChannels: StateFlow<Set<Int>> = _cameraLightOnChannels.asStateFlow()
+
     val isMotionMonitoring: StateFlow<Boolean> = MotionMonitorBus.isMonitoring
     val motionStatusMessage: StateFlow<String?> = MotionMonitorBus.statusMessage
     val activeMotionChannels: StateFlow<Set<Int>> = MotionMonitorBus.activeMotionChannels
@@ -135,7 +146,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                     _activeSession.value = liveSession
                     _connectionState.value = ConnectionUiState.Connected(liveSession)
                     _snapshotRefreshTick.value = System.currentTimeMillis()
-                    if (liveSession.httpApiAvailable && appSettings.value.autoStartMotionPolling) {
+                    if (appSettings.value.autoStartMotionPolling && (liveSession.httpApiAvailable || liveSession.config.addMode == AddDeviceMode.IP_DOMAIN)) {
                         startMotionMonitoring(liveSession)
                     }
                 }
@@ -215,6 +226,30 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         connect(onConnected)
     }
 
+    fun switchToSavedProfile(config: DvrConnectionConfig) {
+        applyConfigToForm(config)
+        _globalQuality.value = if (config.preferMainStream) StreamQuality.MAIN else StreamQuality.SUB
+        _forceRtpTcpLive.value = config.forceRtpTcp
+        _quadPageIndex.value = 0
+        _quadAudioChannel.value = null
+        val offlineSession = repository.buildOfflineSession(config)
+        _activeSession.value = offlineSession
+        _snapshotRefreshTick.value = System.currentTimeMillis()
+
+        val appContext = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            preferencesStore.saveLastConfigOnly(config)
+            repository.connect(config, appContext).onSuccess { liveSession ->
+                _activeSession.value = liveSession
+                _connectionState.value = ConnectionUiState.Connected(liveSession)
+                _snapshotRefreshTick.value = System.currentTimeMillis()
+                if (appSettings.value.autoStartMotionPolling && (liveSession.httpApiAvailable || liveSession.config.addMode == AddDeviceMode.IP_DOMAIN)) {
+                    startMotionMonitoring(liveSession)
+                }
+            }
+        }
+    }
+
     fun deleteSavedProfile(profileId: String) {
         viewModelScope.launch {
             preferencesStore.deleteProfile(profileId)
@@ -264,7 +299,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                     _activeSession.value = session
                     _connectionState.value = ConnectionUiState.Connected(session)
                     _snapshotRefreshTick.value = System.currentTimeMillis()
-                    if (session.httpApiAvailable && appSettings.value.autoStartMotionPolling) {
+                    if (appSettings.value.autoStartMotionPolling && (session.httpApiAvailable || session.config.addMode == AddDeviceMode.IP_DOMAIN)) {
                         startMotionMonitoring(session)
                     }
                     onConnected()
@@ -344,6 +379,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect() {
         stopMotionMonitoring()
+        _cameraLightOnChannels.value = emptySet()
         _quadAudioChannel.value = null
         _activeSession.value = null
         _connectionState.value = ConnectionUiState.Idle
@@ -444,13 +480,25 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         _formState.value = updatedForm
         val config = buildConfigFromForm(updatedForm)
 
+        val appContext = getApplication<Application>().applicationContext
         viewModelScope.launch {
             runCatching {
                 preferencesStore.saveProfile(config)
             }.onSuccess {
+                val offlineSession = repository.buildOfflineSession(config)
+                _activeSession.value = offlineSession
+                _snapshotRefreshTick.value = System.currentTimeMillis()
                 _credentialSaveStatus.value = CredentialSaveStatus.Saved(
-                    "Encrypted with Android Keystore and saved for $cleanHost:$portInt."
+                    "Encrypted & saved for $cleanHost:$portInt. Syncing channels..."
                 )
+                repository.connect(config, appContext).onSuccess { liveSession ->
+                    _activeSession.value = liveSession
+                    _connectionState.value = ConnectionUiState.Connected(liveSession)
+                    _snapshotRefreshTick.value = System.currentTimeMillis()
+                    if (appSettings.value.autoStartMotionPolling && (liveSession.httpApiAvailable || liveSession.config.addMode == AddDeviceMode.IP_DOMAIN)) {
+                        startMotionMonitoring(liveSession)
+                    }
+                }
             }.onFailure { err ->
                 _credentialSaveStatus.value = CredentialSaveStatus.Error(
                     err.message ?: "Unable to save encrypted credentials to DataStore."
@@ -462,6 +510,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSavedCredentials() {
         viewModelScope.launch {
             preferencesStore.clearStoredCredentials()
+            _activeSession.value = null
             _formState.update { it.copy(host = "", password = "") }
             _credentialSaveStatus.value = CredentialSaveStatus.Saved(
                 "Saved DVR credentials cleared from DataStore."
@@ -476,6 +525,9 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             preferencesStore.updateAppSettings { it.copy(pushNotificationsEnabled = enabled) }
             val updated = appSettings.value.copy(pushNotificationsEnabled = enabled)
             syncServiceSettings(updated)
+            if (enabled && _activeSession.value != null && !isMotionMonitoring.value) {
+                startMotionMonitoring(_activeSession.value)
+            }
         }
     }
 
@@ -490,6 +542,43 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoStartMotionPolling(enabled: Boolean) {
         viewModelScope.launch {
             preferencesStore.updateAppSettings { it.copy(autoStartMotionPolling = enabled) }
+            if (enabled && _activeSession.value != null && !isMotionMonitoring.value) {
+                startMotionMonitoring(_activeSession.value)
+            }
+        }
+    }
+
+    fun sendTestMotionAlert(): Boolean {
+        val appContext = getApplication<Application>().applicationContext
+        val firstChannel = _activeSession.value?.channels?.firstOrNull()
+        val chNumber = firstChannel?.channelNumber ?: 1
+        val chName = firstChannel?.name ?: "Camera 01"
+        val deviceTitle = _activeSession.value?.config?.displayTitle ?: "CamDeck TV"
+
+        MotionMonitorBus.emitAlert(
+            MotionAlertEvent(
+                channelNumber = chNumber,
+                channelName = chName,
+                timestampMs = System.currentTimeMillis()
+            )
+        )
+
+        if (appSettings.value.toastAlertsEnabled) {
+            android.widget.Toast.makeText(
+                appContext,
+                "Test Motion Alert: CH ${chNumber.toString().padStart(2, '0')} ($chName)",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+
+        return if (appSettings.value.pushNotificationsEnabled) {
+            DahuaMotionPollingService.postSystemMotionNotification(
+                context = appContext,
+                title = "Motion Alert • $deviceTitle",
+                text = "Test motion notification on CH ${chNumber.toString().padStart(2, '0')} ($chName)"
+            )
+        } else {
+            false
         }
     }
 
@@ -595,6 +684,20 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleQuadSplitCount() {
+        _quadSplitCount.update {
+            if (it == QuadSplitCount.FOUR) QuadSplitCount.NINE else QuadSplitCount.FOUR
+        }
+        _quadPageIndex.value = 0
+    }
+
+    fun cycleVideoScaleMode() {
+        val entries = VideoScaleMode.entries
+        _videoScaleMode.update { current ->
+            entries[(entries.indexOf(current) + 1) % entries.size]
+        }
+    }
+
     fun toggleGlobalQuality() {
         _globalQuality.update { if (it == StreamQuality.SUB) StreamQuality.MAIN else StreamQuality.SUB }
     }
@@ -604,14 +707,16 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun nextQuadPage(totalChannels: Int) {
-        val pageCount = ((totalChannels - 1) / 4) + 1
+        val perPage = _quadSplitCount.value.tileCount
+        val pageCount = ((totalChannels - 1).coerceAtLeast(0) / perPage) + 1
         if (pageCount > 1) {
             _quadPageIndex.update { (it + 1) % pageCount }
         }
     }
 
     fun prevQuadPage(totalChannels: Int) {
-        val pageCount = ((totalChannels - 1) / 4) + 1
+        val perPage = _quadSplitCount.value.tileCount
+        val pageCount = ((totalChannels - 1).coerceAtLeast(0) / perPage) + 1
         if (pageCount > 1) {
             _quadPageIndex.update { if (it - 1 < 0) pageCount - 1 else it - 1 }
         }
@@ -635,8 +740,36 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendPtz(channelNumber: Int, command: PtzCommand, start: Boolean) {
         val session = _activeSession.value ?: return
+        val appContext = getApplication<Application>().applicationContext
         viewModelScope.launch {
-            repository.sendPtzCommand(session, channelNumber, command, start)
+            repository.sendPtzCommand(session, channelNumber, command, start, appContext)
+        }
+    }
+
+    fun toggleCameraLight(channelNumber: Int) {
+        val session = _activeSession.value ?: return
+        val appContext = getApplication<Application>().applicationContext
+        val targetEnabled = channelNumber !in _cameraLightOnChannels.value
+        val chLabel = "CH ${channelNumber.toString().padStart(2, '0')}"
+
+        viewModelScope.launch {
+            val success = repository.setCameraLight(session, channelNumber, targetEnabled, appContext)
+            if (success) {
+                _cameraLightOnChannels.update { current ->
+                    if (targetEnabled) current + channelNumber else current - channelNumber
+                }
+                android.widget.Toast.makeText(
+                    appContext,
+                    if (targetEnabled) "$chLabel Light turned ON" else "$chLabel Light turned OFF",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                android.widget.Toast.makeText(
+                    appContext,
+                    "$chLabel Light command not supported or DVR HTTP unreachable (port ${session.config.httpPort})",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 

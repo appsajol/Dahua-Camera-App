@@ -182,4 +182,24 @@ class DahuaDvrUnitTest {
         assertEquals("NVR4108HS-8P-4KS2 (192.168.1.108)", device.label)
         org.junit.Assert.assertTrue(device.supportsDahuaTcp)
     }
+
+    @Test
+    fun `buildCameraLightUrls generates Dahua coaxControlIO and Lighting CGI URLs for on and off`() {
+        val baseUrl = "http://192.168.1.108:80"
+        val onUrls = DahuaDvrRepository.buildCameraLightUrls(baseUrl, channel = 2, enabled = true)
+        org.junit.Assert.assertTrue(
+            onUrls.contains("http://192.168.1.108:80/cgi-bin/coaxControlIO.cgi?action=control&channel=2&info[0].Type=1&info[0].IO=1")
+        )
+        org.junit.Assert.assertTrue(
+            onUrls.contains("http://192.168.1.108:80/cgi-bin/configManager.cgi?action=setConfig&Lighting[1][0].Mode=Manual&Lighting[1][0].MiddleLight[0].Light=100")
+        )
+
+        val offUrls = DahuaDvrRepository.buildCameraLightUrls(baseUrl, channel = 2, enabled = false)
+        org.junit.Assert.assertTrue(
+            offUrls.contains("http://192.168.1.108:80/cgi-bin/coaxControlIO.cgi?action=control&channel=2&info[0].Type=1&info[0].IO=2")
+        )
+        org.junit.Assert.assertTrue(
+            offUrls.contains("http://192.168.1.108:80/cgi-bin/configManager.cgi?action=setConfig&Lighting[1][0].Mode=Off")
+        )
+    }
 }

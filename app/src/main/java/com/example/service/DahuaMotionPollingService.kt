@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -14,6 +16,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -114,7 +117,7 @@ class DahuaMotionPollingService : Service() {
     }
 
     private fun promoteToForeground(config: DvrConnectionConfig) {
-        ensureNotificationChannels()
+        ensureNotificationChannels(this)
         val notification = buildForegroundNotification(
             title = getString(R.string.app_name),
             text = "Monitoring ${config.displayTitle} (${config.host}) for motion events"
@@ -225,56 +228,8 @@ class DahuaMotionPollingService : Service() {
         stopSelf()
     }
 
-    private fun ensureNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(FOREGROUND_CHANNEL_ID) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(
-                        FOREGROUND_CHANNEL_ID,
-                        "DVR Background Monitor",
-                        NotificationManager.IMPORTANCE_LOW
-                    ).apply {
-                        description = "Keeps Dahua DVR motion polling active"
-                    }
-                )
-            }
-            if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(
-                        ALERT_CHANNEL_ID,
-                        "Motion Detection Push Alerts",
-                        NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        description = "Push notifications when DVR cameras detect motion"
-                    }
-                )
-            }
-        }
-    }
-
     private fun postMotionPushNotification(title: String, text: String) {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            2,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val alertNotification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        manager.notify(ALERT_NOTIFICATION_ID, alertNotification)
+        postSystemMotionNotification(applicationContext, title, text)
     }
 
     private fun clearMotionPushAlerts() {
@@ -304,7 +259,7 @@ class DahuaMotionPollingService : Service() {
         )
 
         return NotificationCompat.Builder(this, FOREGROUND_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_camera)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -334,6 +289,74 @@ class DahuaMotionPollingService : Service() {
 
         private val json = Json { encodeDefaults = true }
 
+        fun ensureNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                if (manager.getNotificationChannel(FOREGROUND_CHANNEL_ID) == null) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            FOREGROUND_CHANNEL_ID,
+                            "DVR Background Monitor",
+                            NotificationManager.IMPORTANCE_LOW
+                        ).apply {
+                            description = "Keeps Dahua DVR motion polling active"
+                        }
+                    )
+                }
+                if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            ALERT_CHANNEL_ID,
+                            "Motion Detection Push Alerts",
+                            NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            description = "Push notifications when DVR cameras detect motion"
+                            enableVibration(true)
+                        }
+                    )
+                }
+            }
+        }
+
+        fun hasNotificationPermission(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            return NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+
+        fun postSystemMotionNotification(context: Context, title: String, text: String): Boolean {
+            if (!hasNotificationPermission(context)) return false
+            ensureNotificationChannels(context)
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                2,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val alertNotification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_camera)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            manager.notify(ALERT_NOTIFICATION_ID, alertNotification)
+            return true
+        }
+
         fun start(
             context: Context,
             config: DvrConnectionConfig,
@@ -350,7 +373,9 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
             }
-            ContextCompat.startForegroundService(context.applicationContext, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+            }
         }
 
         fun updateSettings(
@@ -366,14 +391,18 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
             }
-            context.applicationContext.startService(intent)
+            runCatching {
+                context.applicationContext.startService(intent)
+            }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.applicationContext.startService(intent)
+            runCatching {
+                context.applicationContext.startService(intent)
+            }
         }
     }
 }
