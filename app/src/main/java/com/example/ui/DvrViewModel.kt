@@ -1,0 +1,657 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import coil.ImageLoader
+import com.example.data.AddDeviceMode
+import com.example.data.AppSettings
+import com.example.data.ChannelFilterTab
+import com.example.data.ConnectionUiState
+import com.example.data.DahuaDvrRepository
+import com.example.data.DashboardTab
+import com.example.data.DiscoveredLanDevice
+import com.example.data.DvrConnectionConfig
+import com.example.data.DvrPreferencesStore
+import com.example.data.DvrSession
+import com.example.data.DvrUnreachableException
+import com.example.data.GridLayoutMode
+import com.example.data.LanScanState
+import com.example.data.LocalNetworkScanner
+import com.example.data.MotionAlertEvent
+import com.example.data.PtzCommand
+import com.example.data.StreamQuality
+import com.example.service.DahuaMotionPollingService
+import com.example.service.MotionMonitorBus
+import com.example.ui.audio.SystemVolumeController
+import com.example.ui.audio.SystemVolumeState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+data class LoginFormState(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val addMode: AddDeviceMode = AddDeviceMode.IP_DOMAIN,
+    val label: String = "",
+    val host: String = "",
+    val devicePort: String = "37777",
+    val rtspPort: String = "554",
+    val httpPort: String = "80",
+    val username: String = "admin",
+    val password: String = "",
+    val channelCountOverride: Int = 0, // 0 = Auto
+    val forceRtpTcp: Boolean = true,
+    val preferMainStream: Boolean = false,
+    val saveProfile: Boolean = true
+)
+
+sealed interface CredentialSaveStatus {
+    data class Saved(val message: String) : CredentialSaveStatus
+    data class Error(val message: String) : CredentialSaveStatus
+}
+
+class DvrViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = DahuaDvrRepository()
+    private val preferencesStore = DvrPreferencesStore(application.applicationContext)
+    private val systemVolumeController = SystemVolumeController(application.applicationContext)
+
+    private val _formState = MutableStateFlow(LoginFormState())
+    val formState: StateFlow<LoginFormState> = _formState.asStateFlow()
+
+    val savedProfiles: StateFlow<List<DvrConnectionConfig>> = preferencesStore.savedProfiles
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val appSettings: StateFlow<AppSettings> = preferencesStore.appSettings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val systemVolumeState: StateFlow<SystemVolumeState> = systemVolumeController.volumeState
+
+    private val _activeSession = MutableStateFlow<DvrSession?>(null)
+    val activeSession: StateFlow<DvrSession?> = _activeSession.asStateFlow()
+
+    private val _connectionState = MutableStateFlow<ConnectionUiState>(ConnectionUiState.Idle)
+    val connectionState: StateFlow<ConnectionUiState> = _connectionState.asStateFlow()
+
+    private val _lanScanState = MutableStateFlow(LanScanState())
+    val lanScanState: StateFlow<LanScanState> = _lanScanState.asStateFlow()
+
+    private var lanScanJob: Job? = null
+
+    private val _gridLayoutMode = MutableStateFlow(GridLayoutMode.CHANNEL_GRID)
+    val gridLayoutMode: StateFlow<GridLayoutMode> = _gridLayoutMode.asStateFlow()
+
+    private val _globalQuality = MutableStateFlow(StreamQuality.SUB)
+    val globalQuality: StateFlow<StreamQuality> = _globalQuality.asStateFlow()
+
+    private val _forceRtpTcpLive = MutableStateFlow(true)
+    val forceRtpTcpLive: StateFlow<Boolean> = _forceRtpTcpLive.asStateFlow()
+
+    private val _quadPageIndex = MutableStateFlow(0)
+    val quadPageIndex: StateFlow<Int> = _quadPageIndex.asStateFlow()
+
+    private val _quadAudioChannel = MutableStateFlow<Int?>(null)
+    val quadAudioChannel: StateFlow<Int?> = _quadAudioChannel.asStateFlow()
+
+    private val _snapshotRefreshTick = MutableStateFlow(System.currentTimeMillis())
+    val snapshotRefreshTick: StateFlow<Long> = _snapshotRefreshTick.asStateFlow()
+
+    private val _dashboardTab = MutableStateFlow(DashboardTab.HOME)
+    val dashboardTab: StateFlow<DashboardTab> = _dashboardTab.asStateFlow()
+
+    private val _channelFilterTab = MutableStateFlow(ChannelFilterTab.ALL)
+    val channelFilterTab: StateFlow<ChannelFilterTab> = _channelFilterTab.asStateFlow()
+
+    private val _credentialSaveStatus = MutableStateFlow<CredentialSaveStatus?>(null)
+    val credentialSaveStatus: StateFlow<CredentialSaveStatus?> = _credentialSaveStatus.asStateFlow()
+
+    val isMotionMonitoring: StateFlow<Boolean> = MotionMonitorBus.isMonitoring
+    val motionStatusMessage: StateFlow<String?> = MotionMonitorBus.statusMessage
+    val activeMotionChannels: StateFlow<Set<Int>> = MotionMonitorBus.activeMotionChannels
+    val latestMotionAlert: StateFlow<MotionAlertEvent?> = MotionMonitorBus.latestAlert
+    val recentMotionAlerts: StateFlow<List<MotionAlertEvent>> = MotionMonitorBus.recentAlerts
+
+    private var cachedSnapshotLoader: Pair<String, ImageLoader>? = null
+
+    init {
+        viewModelScope.launch {
+            val last = preferencesStore.lastConfig.first()
+            if (last != null && last.host.isNotBlank()) {
+                applyConfigToForm(last)
+                _globalQuality.value = if (last.preferMainStream) StreamQuality.MAIN else StreamQuality.SUB
+                _forceRtpTcpLive.value = last.forceRtpTcp
+                // Show saved DVR grid immediately on launch, then upgrade to live in background
+                _activeSession.value = repository.buildOfflineSession(last)
+                val appContext = getApplication<Application>().applicationContext
+                repository.connect(last, appContext).onSuccess { liveSession ->
+                    _activeSession.value = liveSession
+                    _connectionState.value = ConnectionUiState.Connected(liveSession)
+                    _snapshotRefreshTick.value = System.currentTimeMillis()
+                    if (liveSession.httpApiAvailable && appSettings.value.autoStartMotionPolling) {
+                        startMotionMonitoring(liveSession)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        lanScanJob?.cancel()
+        systemVolumeController.release()
+        super.onCleared()
+    }
+
+    fun updateHost(value: String) = _formState.update { it.copy(host = value) }
+    fun updateDevicePort(value: String) = _formState.update { it.copy(devicePort = value.filter { ch -> ch.isDigit() }.take(5)) }
+    fun updateRtspPort(value: String) = _formState.update { it.copy(rtspPort = value.filter { ch -> ch.isDigit() }.take(5)) }
+    fun updateHttpPort(value: String) = _formState.update { it.copy(httpPort = value.filter { ch -> ch.isDigit() }.take(5)) }
+    fun updateUsername(value: String) = _formState.update { it.copy(username = value) }
+    fun updatePassword(value: String) = _formState.update { it.copy(password = value) }
+    fun updateLabel(value: String) = _formState.update { it.copy(label = value) }
+
+    fun toggleAddMode() {
+        _formState.update { current ->
+            val nextMode = if (current.addMode == AddDeviceMode.IP_DOMAIN) {
+                AddDeviceMode.RTSP_DIRECT
+            } else {
+                AddDeviceMode.IP_DOMAIN
+            }
+            val updatedPort = if (current.devicePort == current.addMode.defaultPort.toString() || current.devicePort.isBlank()) {
+                nextMode.defaultPort.toString()
+            } else {
+                current.devicePort
+            }
+            current.copy(addMode = nextMode, devicePort = updatedPort)
+        }
+    }
+
+    fun cycleChannelCountOverride() {
+        val options = listOf(0, 4, 8, 16, 32)
+        _formState.update { current ->
+            val nextIdx = (options.indexOf(current.channelCountOverride) + 1) % options.size
+            current.copy(channelCountOverride = options[nextIdx])
+        }
+    }
+
+    fun toggleForceRtpTcpForm() = _formState.update { it.copy(forceRtpTcp = !it.forceRtpTcp) }
+    fun togglePreferMainStreamForm() = _formState.update { it.copy(preferMainStream = !it.preferMainStream) }
+    fun toggleSaveProfile() = _formState.update { it.copy(saveProfile = !it.saveProfile) }
+
+    fun clearError() {
+        if (_connectionState.value is ConnectionUiState.Error) {
+            _connectionState.value = ConnectionUiState.Idle
+        }
+    }
+
+    fun applyConfigToForm(config: DvrConnectionConfig) {
+        _formState.value = LoginFormState(
+            id = config.id,
+            addMode = config.addMode,
+            label = config.label,
+            host = config.host,
+            devicePort = config.devicePort.toString(),
+            rtspPort = config.rtspPort.toString(),
+            httpPort = config.httpPort.toString(),
+            username = config.username,
+            password = config.password,
+            channelCountOverride = config.channelCountOverride,
+            forceRtpTcp = config.forceRtpTcp,
+            preferMainStream = config.preferMainStream,
+            saveProfile = true
+        )
+        clearError()
+    }
+
+    fun connectWithProfile(config: DvrConnectionConfig, onConnected: () -> Unit) {
+        applyConfigToForm(config)
+        connect(onConnected)
+    }
+
+    fun deleteSavedProfile(profileId: String) {
+        viewModelScope.launch {
+            preferencesStore.deleteProfile(profileId)
+        }
+    }
+
+    private fun buildConfigFromForm(current: LoginFormState = _formState.value): DvrConnectionConfig {
+        val devicePortInt = current.devicePort.toIntOrNull() ?: -1
+        val rtspPortInt = current.rtspPort.toIntOrNull() ?: 554
+        val httpPortInt = current.httpPort.toIntOrNull() ?: 80
+
+        return DvrConnectionConfig(
+            id = current.id,
+            addMode = current.addMode,
+            label = current.label.trim(),
+            host = current.host.trim(),
+            devicePort = devicePortInt,
+            rtspPort = rtspPortInt,
+            httpPort = httpPortInt,
+            username = current.username.trim(),
+            password = current.password,
+            channelCountOverride = current.channelCountOverride,
+            forceRtpTcp = current.forceRtpTcp,
+            preferMainStream = current.preferMainStream
+        )
+    }
+
+    fun connect(onConnected: () -> Unit) {
+        val current = _formState.value
+        val config = buildConfigFromForm(current)
+        val appContext = getApplication<Application>().applicationContext
+
+        viewModelScope.launch {
+            _connectionState.value = ConnectionUiState.Connecting("Probing DVR HTTP CGI & RTSP handshake...")
+            val result = repository.connect(config, appContext)
+            result.fold(
+                onSuccess = { session ->
+                    _globalQuality.value = if (config.preferMainStream) StreamQuality.MAIN else StreamQuality.SUB
+                    _forceRtpTcpLive.value = config.forceRtpTcp
+                    _quadPageIndex.value = 0
+                    _quadAudioChannel.value = null
+                    if (current.saveProfile) {
+                        preferencesStore.saveProfile(config)
+                    } else {
+                        preferencesStore.saveLastConfigOnly(config)
+                    }
+                    _activeSession.value = session
+                    _connectionState.value = ConnectionUiState.Connected(session)
+                    _snapshotRefreshTick.value = System.currentTimeMillis()
+                    if (session.httpApiAvailable && appSettings.value.autoStartMotionPolling) {
+                        startMotionMonitoring(session)
+                    }
+                    onConnected()
+                },
+                onFailure = { error ->
+                    _connectionState.value = ConnectionUiState.Error(
+                        message = error.message ?: "Unable to connect to DVR",
+                        detail = "Host: ${config.host}:${config.devicePort} (RTSP ${config.effectiveRtspPort} • HTTP ${config.httpPort})",
+                        canSaveOffline = error is DvrUnreachableException
+                    )
+                }
+            )
+        }
+    }
+
+    fun saveOfflineAndOpen(onConnected: () -> Unit) {
+        val current = _formState.value
+        val config = buildConfigFromForm(current)
+        if (config.host.isBlank() || config.devicePort !in 1..65535) return
+
+        viewModelScope.launch {
+            _globalQuality.value = if (config.preferMainStream) StreamQuality.MAIN else StreamQuality.SUB
+            _forceRtpTcpLive.value = config.forceRtpTcp
+            _quadPageIndex.value = 0
+            _quadAudioChannel.value = null
+            if (current.saveProfile) {
+                preferencesStore.saveProfile(config)
+            } else {
+                preferencesStore.saveLastConfigOnly(config)
+            }
+            val offlineSession = repository.buildOfflineSession(config)
+            _activeSession.value = offlineSession
+            _connectionState.value = ConnectionUiState.Connected(offlineSession)
+            _snapshotRefreshTick.value = System.currentTimeMillis()
+            onConnected()
+        }
+    }
+
+    fun prepareAddDeviceScreen() {
+        clearError()
+        if (_connectionState.value is ConnectionUiState.Connected) {
+            _connectionState.value = ConnectionUiState.Idle
+        }
+    }
+
+    fun startLocalNetworkScan() {
+        lanScanJob?.cancel()
+        val appContext = getApplication<Application>().applicationContext
+        lanScanJob = viewModelScope.launch {
+            LocalNetworkScanner.scanLocalNetwork(appContext).collect { state ->
+                _lanScanState.value = state
+            }
+        }
+    }
+
+    fun stopLocalNetworkScan() {
+        lanScanJob?.cancel()
+        lanScanJob = null
+        _lanScanState.update { it.copy(isScanning = false) }
+    }
+
+    fun selectDiscoveredLanDevice(device: DiscoveredLanDevice) {
+        val mode = if (device.supportsDahuaTcp) AddDeviceMode.IP_DOMAIN else AddDeviceMode.RTSP_DIRECT
+        _formState.update { current ->
+            current.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                addMode = mode,
+                host = device.ip,
+                devicePort = device.devicePort.toString(),
+                rtspPort = device.rtspPort.toString(),
+                httpPort = device.httpPort.toString(),
+                label = if (current.label.isBlank()) device.label else current.label
+            )
+        }
+        clearError()
+    }
+
+    fun disconnect() {
+        stopMotionMonitoring()
+        _quadAudioChannel.value = null
+        _activeSession.value = null
+        _connectionState.value = ConnectionUiState.Idle
+    }
+
+    fun startMotionMonitoring(sessionOverride: DvrSession? = null) {
+        val session = sessionOverride ?: _activeSession.value ?: return
+        val channelMap = session.channels.associate { it.channelNumber to it.name }
+        val settings = appSettings.value
+        DahuaMotionPollingService.start(
+            context = getApplication<Application>().applicationContext,
+            config = session.config,
+            channelNames = channelMap,
+            pushNotificationsEnabled = settings.pushNotificationsEnabled,
+            toastAlertsEnabled = settings.toastAlertsEnabled,
+            pollIntervalSeconds = settings.pollIntervalSeconds
+        )
+    }
+
+    fun stopMotionMonitoring() {
+        DahuaMotionPollingService.stop(getApplication<Application>().applicationContext)
+    }
+
+    fun toggleMotionMonitoring() {
+        if (isMotionMonitoring.value) {
+            stopMotionMonitoring()
+        } else {
+            startMotionMonitoring()
+        }
+    }
+
+    fun dismissLatestMotionAlert() {
+        MotionMonitorBus.clearLatestAlert()
+    }
+
+    fun clearMotionAlertHistory() {
+        MotionMonitorBus.clearRecentAlerts()
+    }
+
+    fun setDashboardTab(tab: DashboardTab) {
+        _dashboardTab.value = tab
+    }
+
+    fun setChannelFilterTab(tab: ChannelFilterTab) {
+        _channelFilterTab.value = tab
+    }
+
+    fun toggleFavoriteChannel(channelNumber: Int) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { current ->
+                val updated = if (channelNumber in current.favoriteChannels) {
+                    current.favoriteChannels - channelNumber
+                } else {
+                    current.favoriteChannels + channelNumber
+                }
+                current.copy(favoriteChannels = updated)
+            }
+        }
+    }
+
+    fun clearCredentialSaveStatus() {
+        _credentialSaveStatus.value = null
+    }
+
+    fun saveCredentialsFromSettings(
+        host: String,
+        portText: String,
+        username: String,
+        password: String
+    ) {
+        val cleanHost = host.trim()
+        val portInt = portText.trim().toIntOrNull() ?: -1
+        val cleanUser = username.trim()
+
+        when {
+            cleanHost.isEmpty() -> {
+                _credentialSaveStatus.value = CredentialSaveStatus.Error("Enter a valid Dahua DVR IP address or domain.")
+                return
+            }
+            portInt !in 1..65535 -> {
+                _credentialSaveStatus.value = CredentialSaveStatus.Error("Port must be between 1 and 65535.")
+                return
+            }
+            cleanUser.isEmpty() -> {
+                _credentialSaveStatus.value = CredentialSaveStatus.Error("Enter a DVR username.")
+                return
+            }
+        }
+
+        val current = _formState.value
+        val updatedForm = current.copy(
+            host = cleanHost,
+            devicePort = portInt.toString(),
+            username = cleanUser,
+            password = password,
+            saveProfile = true
+        )
+        _formState.value = updatedForm
+        val config = buildConfigFromForm(updatedForm)
+
+        viewModelScope.launch {
+            runCatching {
+                preferencesStore.saveProfile(config)
+            }.onSuccess {
+                _credentialSaveStatus.value = CredentialSaveStatus.Saved(
+                    "Encrypted with Android Keystore and saved for $cleanHost:$portInt."
+                )
+            }.onFailure { err ->
+                _credentialSaveStatus.value = CredentialSaveStatus.Error(
+                    err.message ?: "Unable to save encrypted credentials to DataStore."
+                )
+            }
+        }
+    }
+
+    fun clearSavedCredentials() {
+        viewModelScope.launch {
+            preferencesStore.clearStoredCredentials()
+            _formState.update { it.copy(host = "", password = "") }
+            _credentialSaveStatus.value = CredentialSaveStatus.Saved(
+                "Saved DVR credentials cleared from DataStore."
+            )
+        }
+    }
+
+    // --- Settings Controls ---
+
+    fun setPushNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(pushNotificationsEnabled = enabled) }
+            val updated = appSettings.value.copy(pushNotificationsEnabled = enabled)
+            syncServiceSettings(updated)
+        }
+    }
+
+    fun setToastAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(toastAlertsEnabled = enabled) }
+            val updated = appSettings.value.copy(toastAlertsEnabled = enabled)
+            syncServiceSettings(updated)
+        }
+    }
+
+    fun setAutoStartMotionPolling(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(autoStartMotionPolling = enabled) }
+        }
+    }
+
+    fun cyclePollInterval() {
+        val intervals = listOf(2, 3, 5, 10)
+        viewModelScope.launch {
+            val current = appSettings.value.pollIntervalSeconds
+            val next = intervals[(intervals.indexOf(current) + 1) % intervals.size]
+            preferencesStore.updateAppSettings { it.copy(pollIntervalSeconds = next) }
+            syncServiceSettings(appSettings.value.copy(pollIntervalSeconds = next))
+        }
+    }
+
+    private fun syncServiceSettings(settings: AppSettings) {
+        DahuaMotionPollingService.updateSettings(
+            context = getApplication<Application>().applicationContext,
+            pushNotificationsEnabled = settings.pushNotificationsEnabled,
+            toastAlertsEnabled = settings.toastAlertsEnabled,
+            pollIntervalSeconds = settings.pollIntervalSeconds
+        )
+    }
+
+    // --- Deep Volume Controls ---
+
+    fun setMasterVolume(volume: Float) {
+        val clamped = (volume.coerceIn(0f, 2f) * 20f).roundToInt() / 20f
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings {
+                it.copy(
+                    masterVolume = clamped,
+                    isMuted = if (clamped > 0f) false else it.isMuted
+                )
+            }
+        }
+    }
+
+    fun setChannelVolume(channelNumber: Int, volume: Float) {
+        val clamped = (volume.coerceIn(0f, 2f) * 20f).roundToInt() / 20f
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { current ->
+                current.copy(
+                    isMuted = if (clamped > 0f) false else current.isMuted,
+                    perChannelVolume = current.perChannelVolume + (channelNumber to clamped)
+                )
+            }
+        }
+    }
+
+    fun stepChannelVolume(channelNumber: Int?, delta: Float) {
+        val currentVol = appSettings.value.effectiveVolumeFor(channelNumber)
+        val next = (currentVol + delta).coerceIn(0f, 2f)
+        if (channelNumber != null) {
+            setChannelVolume(channelNumber, next)
+        } else {
+            setMasterVolume(next)
+        }
+    }
+
+    fun resetChannelVolume(channelNumber: Int) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { current ->
+                current.copy(
+                    isMuted = false,
+                    perChannelVolume = current.perChannelVolume - channelNumber
+                )
+            }
+        }
+    }
+
+    fun toggleMute() {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(isMuted = !it.isMuted) }
+        }
+    }
+
+    fun setQuadAudioChannel(channelNumber: Int?) {
+        _quadAudioChannel.update { current ->
+            if (current == channelNumber) null else channelNumber
+        }
+    }
+
+    fun setSystemVolumeFraction(fraction: Float) {
+        systemVolumeController.setVolumeFraction(fraction)
+    }
+
+    fun stepSystemVolume(up: Boolean) {
+        if (up) systemVolumeController.stepUp() else systemVolumeController.stepDown()
+    }
+
+    fun toggleSystemMute() {
+        systemVolumeController.toggleMute()
+    }
+
+    fun refreshSystemVolume() {
+        systemVolumeController.refresh()
+    }
+
+    // --- Dashboard & Stream Controls ---
+
+    fun toggleGridLayout() {
+        _gridLayoutMode.update {
+            if (it == GridLayoutMode.CHANNEL_GRID) GridLayoutMode.QUAD_LIVE else GridLayoutMode.CHANNEL_GRID
+        }
+    }
+
+    fun toggleGlobalQuality() {
+        _globalQuality.update { if (it == StreamQuality.SUB) StreamQuality.MAIN else StreamQuality.SUB }
+    }
+
+    fun toggleForceRtpTcpLive() {
+        _forceRtpTcpLive.update { !it }
+    }
+
+    fun nextQuadPage(totalChannels: Int) {
+        val pageCount = ((totalChannels - 1) / 4) + 1
+        if (pageCount > 1) {
+            _quadPageIndex.update { (it + 1) % pageCount }
+        }
+    }
+
+    fun prevQuadPage(totalChannels: Int) {
+        val pageCount = ((totalChannels - 1) / 4) + 1
+        if (pageCount > 1) {
+            _quadPageIndex.update { if (it - 1 < 0) pageCount - 1 else it - 1 }
+        }
+    }
+
+    fun refreshChannels() {
+        val currentSession = _activeSession.value ?: return
+        val appContext = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            _snapshotRefreshTick.value = System.currentTimeMillis()
+            val refreshed = repository.refreshSession(currentSession, appContext)
+            refreshed.onSuccess { updatedSession ->
+                _activeSession.value = updatedSession
+                _connectionState.value = ConnectionUiState.Connected(updatedSession)
+                if (updatedSession.httpApiAvailable && appSettings.value.autoStartMotionPolling && !isMotionMonitoring.value) {
+                    startMotionMonitoring(updatedSession)
+                }
+            }
+        }
+    }
+
+    fun sendPtz(channelNumber: Int, command: PtzCommand, start: Boolean) {
+        val session = _activeSession.value ?: return
+        viewModelScope.launch {
+            repository.sendPtzCommand(session, channelNumber, command, start)
+        }
+    }
+
+    fun getAuthenticatedImageLoader(context: Context, session: DvrSession): ImageLoader {
+        val key = "${session.config.host}:${session.config.httpPort}:${session.config.username}"
+        val existing = cachedSnapshotLoader
+        if (existing != null && existing.first == key) {
+            return existing.second
+        }
+        val okHttp = repository.createAuthenticatedHttpClient(session.config, context.applicationContext)
+        val loader = ImageLoader.Builder(context.applicationContext)
+            .okHttpClient(okHttp)
+            .crossfade(true)
+            .build()
+        cachedSnapshotLoader = key to loader
+        return loader
+    }
+}

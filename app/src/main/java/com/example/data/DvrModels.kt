@@ -1,0 +1,171 @@
+package com.example.data
+
+import kotlinx.serialization.Serializable
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+@Serializable
+enum class StreamQuality(val subtype: Int, val label: String) {
+    SUB(subtype = 1, label = "Sub Stream (SD)"),
+    MAIN(subtype = 0, label = "Main Stream (HD)")
+}
+
+enum class GridLayoutMode(val label: String) {
+    CHANNEL_GRID("Channel Grid"),
+    QUAD_LIVE("2x2 Quad Live")
+}
+
+enum class ConnectionMode(val label: String) {
+    HTTP_AND_RTSP("Dahua HTTP + RTSP"),
+    RTSP_ONLY("RTSP Direct")
+}
+
+enum class PtzCommand(val code: String) {
+    UP("Up"),
+    DOWN("Down"),
+    LEFT("Left"),
+    RIGHT("Right"),
+    ZOOM_IN("ZoomTele"),
+    ZOOM_OUT("ZoomWide")
+}
+
+@Serializable
+enum class AddDeviceMode(val label: String, val defaultPort: Int) {
+    IP_DOMAIN("IP/Domain", 37777),
+    RTSP_DIRECT("RTSP Direct", 554)
+}
+
+@Serializable
+data class DvrConnectionConfig(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val addMode: AddDeviceMode = AddDeviceMode.IP_DOMAIN,
+    val label: String = "",
+    val host: String = "",
+    val devicePort: Int = 37777,
+    val rtspPort: Int = 554,
+    val httpPort: Int = 80,
+    val username: String = "admin",
+    val password: String = "",
+    val channelCountOverride: Int = 0, // 0 = Auto via HTTP CGI, fallback 8 if RTSP-only
+    val forceRtpTcp: Boolean = true,
+    val preferMainStream: Boolean = false
+) {
+    val effectiveRtspPort: Int
+        get() = if (addMode == AddDeviceMode.RTSP_DIRECT) devicePort else rtspPort
+
+    val displayTitle: String
+        get() = label.trim().ifEmpty { host.trim().ifEmpty { "Dahua DVR" } }
+
+    fun buildRtspUrl(channel: Int, quality: StreamQuality): String {
+        val cleanHost = formatHostForUri(host.trim())
+        val encodedUser = urlEncodeUserInfo(username)
+        val encodedPass = urlEncodeUserInfo(password)
+        val credentials = if (encodedUser.isNotEmpty()) {
+            if (encodedPass.isNotEmpty()) "$encodedUser:$encodedPass@" else "$encodedUser@"
+        } else {
+            ""
+        }
+        return "rtsp://$credentials$cleanHost:$effectiveRtspPort/cam/realmonitor?channel=$channel&subtype=${quality.subtype}"
+    }
+
+    fun buildHttpBaseUrl(): String {
+        val cleanHost = formatHostForUri(host.trim())
+        return "http://$cleanHost:$httpPort"
+    }
+
+    companion object {
+        private fun formatHostForUri(rawHost: String): String {
+            val trimmed = rawHost.removePrefix("http://")
+                .removePrefix("https://")
+                .removePrefix("rtsp://")
+                .substringBefore("/")
+            return if (trimmed.contains(":") && !trimmed.startsWith("[")) {
+                "[$trimmed]"
+            } else {
+                trimmed
+            }
+        }
+
+        private fun urlEncodeUserInfo(value: String): String {
+            return URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+                .replace("+", "%20")
+        }
+    }
+}
+
+data class CameraChannel(
+    val channelNumber: Int,
+    val name: String,
+    val mainStreamUrl: String,
+    val subStreamUrl: String,
+    val snapshotUrl: String? = null,
+    val isOnline: Boolean = true,
+    val supportsPtz: Boolean = false
+) {
+    fun streamUrl(quality: StreamQuality): String {
+        return when (quality) {
+            StreamQuality.MAIN -> mainStreamUrl
+            StreamQuality.SUB -> subStreamUrl
+        }
+    }
+}
+
+data class DvrSession(
+    val config: DvrConnectionConfig,
+    val deviceModel: String,
+    val serialNumber: String?,
+    val httpApiAvailable: Boolean,
+    val connectionMode: ConnectionMode,
+    val channels: List<CameraChannel>,
+    val isOfflineFallback: Boolean = false
+)
+
+@Serializable
+data class MotionAlertEvent(
+    val channelNumber: Int,
+    val channelName: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+enum class DashboardTab(val label: String) {
+    HOME("Home"),
+    EVENTS("Events"),
+    ME("Me")
+}
+
+enum class ChannelFilterTab(val label: String) {
+    ALL("All"),
+    FAVORITES("Favorites")
+}
+
+@Serializable
+data class AppSettings(
+    val pushNotificationsEnabled: Boolean = true,
+    val toastAlertsEnabled: Boolean = true,
+    val autoStartMotionPolling: Boolean = true,
+    val pollIntervalSeconds: Int = 3,
+    val masterVolume: Float = 1.0f, // 0.0f..2.0f (1.0f..2.0f uses LoudnessEnhancer boost)
+    val isMuted: Boolean = false,
+    val perChannelVolume: Map<Int, Float> = emptyMap(),
+    val favoriteChannels: Set<Int> = emptySet()
+) {
+    fun effectiveVolumeFor(channelNumber: Int?): Float {
+        if (isMuted) return 0f
+        return if (channelNumber != null) {
+            (perChannelVolume[channelNumber] ?: masterVolume).coerceIn(0f, 2.0f)
+        } else {
+            masterVolume.coerceIn(0f, 2.0f)
+        }
+    }
+}
+
+sealed interface ConnectionUiState {
+    data object Idle : ConnectionUiState
+    data class Connecting(val stage: String) : ConnectionUiState
+    data class Connected(val session: DvrSession) : ConnectionUiState
+    data class Error(
+        val message: String,
+        val detail: String? = null,
+        val canSaveOffline: Boolean = false
+    ) : ConnectionUiState
+}

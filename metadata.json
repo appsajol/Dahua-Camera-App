@@ -1,0 +1,6 @@
+{
+  "name": "CamDeck TV",
+  "description": "Android TV security camera viewer for Dahua DVRs with D-pad navigation, multi-network RTSP/HTTP connectivity, and live multi-channel video streaming.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

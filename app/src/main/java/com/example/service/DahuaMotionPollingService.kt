@@ -1,0 +1,379 @@
+package com.example.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.DahuaDvrRepository
+import com.example.data.DvrConnectionConfig
+import com.example.data.MotionAlertEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.concurrent.Volatile
+
+class DahuaMotionPollingService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val repository = DahuaDvrRepository()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private var pollingJob: Job? = null
+    private var currentToast: Toast? = null
+    private val lastNotifiedTimestamps = mutableMapOf<Int, Long>()
+
+    @Volatile
+    private var pushNotificationsEnabled: Boolean = true
+
+    @Volatile
+    private var toastAlertsEnabled: Boolean = true
+
+    @Volatile
+    private var pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopPollingAndService()
+                return START_NOT_STICKY
+            }
+
+            ACTION_UPDATE_SETTINGS -> {
+                pushNotificationsEnabled = intent.getBooleanExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
+                toastAlertsEnabled = intent.getBooleanExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
+                val sec = intent.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3).coerceIn(2, 30)
+                pollIntervalMs = sec * 1000L
+                if (!pushNotificationsEnabled) {
+                    clearMotionPushAlerts()
+                }
+                return START_STICKY
+            }
+
+            ACTION_START, null -> {
+                val configJson = intent?.getStringExtra(EXTRA_CONFIG_JSON)
+                val channelMapJson = intent?.getStringExtra(EXTRA_CHANNEL_NAMES_JSON)
+
+                pushNotificationsEnabled = intent?.getBooleanExtra(EXTRA_PUSH_ENABLED, true) ?: true
+                toastAlertsEnabled = intent?.getBooleanExtra(EXTRA_TOAST_ENABLED, true) ?: true
+                val sec = intent?.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3)?.coerceIn(2, 30) ?: 3
+                pollIntervalMs = sec * 1000L
+
+                val config = configJson?.let {
+                    runCatching { json.decodeFromString<DvrConnectionConfig>(it) }.getOrNull()
+                }
+                if (config == null) {
+                    stopPollingAndService()
+                    return START_NOT_STICKY
+                }
+
+                val channelNames = channelMapJson?.let {
+                    runCatching { json.decodeFromString<Map<Int, String>>(it) }.getOrNull()
+                } ?: emptyMap()
+
+                promoteToForeground(config)
+                startPollingLoop(config, channelNames)
+            }
+        }
+        return START_REDELIVER_INTENT
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        MotionMonitorBus.setMonitoringState(false, "Background monitor paused by OS timeout")
+        stopPollingAndService()
+    }
+
+    override fun onDestroy() {
+        pollingJob?.cancel()
+        serviceScope.cancel()
+        MotionMonitorBus.setMonitoringState(false, null)
+        super.onDestroy()
+    }
+
+    private fun promoteToForeground(config: DvrConnectionConfig) {
+        ensureNotificationChannels()
+        val notification = buildForegroundNotification(
+            title = getString(R.string.app_name),
+            text = "Monitoring ${config.displayTitle} (${config.host}) for motion events"
+        )
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, FOREGROUND_NOTIFICATION_ID, notification, fgsType)
+    }
+
+    private fun startPollingLoop(
+        config: DvrConnectionConfig,
+        channelNames: Map<Int, String>
+    ) {
+        pollingJob?.cancel()
+        lastNotifiedTimestamps.clear()
+
+        val client = repository.createAuthenticatedHttpClient(config, applicationContext)
+        MotionMonitorBus.setMonitoringState(true, "Polling ${config.host}:${config.httpPort}")
+
+        pollingJob = serviceScope.launch {
+            var consecutiveFailures = 0
+            while (isActive) {
+                val pollResult = repository.pollActiveMotionChannels(client, config)
+                pollResult.fold(
+                    onSuccess = { activeChannels ->
+                        consecutiveFailures = 0
+                        MotionMonitorBus.setMonitoringState(true, "Active • ${config.host}")
+                        MotionMonitorBus.updateActiveChannels(activeChannels)
+
+                        val now = System.currentTimeMillis()
+                        val newlyTriggered = activeChannels.filter { ch ->
+                            val lastSeen = lastNotifiedTimestamps[ch] ?: 0L
+                            now - lastSeen >= CHANNEL_ALERT_COOLDOWN_MS
+                        }
+
+                        if (newlyTriggered.isNotEmpty()) {
+                            newlyTriggered.forEach { ch ->
+                                lastNotifiedTimestamps[ch] = now
+                                val name = channelNames[ch] ?: "Camera ${ch.toString().padStart(2, '0')}"
+                                val event = MotionAlertEvent(
+                                    channelNumber = ch,
+                                    channelName = name,
+                                    timestampMs = now
+                                )
+                                MotionMonitorBus.emitAlert(event)
+                            }
+
+                            val firstCh = newlyTriggered.first()
+                            val firstName = channelNames[firstCh] ?: "Camera ${firstCh.toString().padStart(2, '0')}"
+                            val alertText = if (newlyTriggered.size == 1) {
+                                "Motion detected: CH ${firstCh.toString().padStart(2, '0')} ($firstName)"
+                            } else {
+                                "Motion detected on ${newlyTriggered.size} cameras (CH ${newlyTriggered.joinToString(", ")})"
+                            }
+
+                            if (toastAlertsEnabled) {
+                                showTvToast(alertText)
+                            }
+                            if (pushNotificationsEnabled) {
+                                postMotionPushNotification(
+                                    title = "Motion Alert • ${config.displayTitle}",
+                                    text = alertText
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        consecutiveFailures++
+                        MotionMonitorBus.updateActiveChannels(emptySet())
+                        if (err is SecurityException) {
+                            MotionMonitorBus.setMonitoringState(false, "DVR auth failed for motion polling")
+                            if (toastAlertsEnabled) {
+                                showTvToast("Motion monitor stopped: DVR authentication failed")
+                            }
+                            stopPollingAndService()
+                            return@launch
+                        }
+                        val statusText = if (consecutiveFailures >= 3) {
+                            "Waiting for DVR HTTP CGI (${config.host}:${config.httpPort})..."
+                        } else {
+                            "Reconnecting motion poll..."
+                        }
+                        MotionMonitorBus.setMonitoringState(true, statusText)
+                    }
+                )
+                delay(pollIntervalMs)
+            }
+        }
+    }
+
+    private fun showTvToast(message: String) {
+        mainHandler.post {
+            currentToast?.cancel()
+            currentToast = Toast.makeText(applicationContext, message, Toast.LENGTH_LONG)
+            currentToast?.show()
+        }
+    }
+
+    private fun stopPollingAndService() {
+        pollingJob?.cancel()
+        pollingJob = null
+        MotionMonitorBus.setMonitoringState(false, null)
+        clearMotionPushAlerts()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(FOREGROUND_CHANNEL_ID) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        FOREGROUND_CHANNEL_ID,
+                        "DVR Background Monitor",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "Keeps Dahua DVR motion polling active"
+                    }
+                )
+            }
+            if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        ALERT_CHANNEL_ID,
+                        "Motion Detection Push Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Push notifications when DVR cameras detect motion"
+                    }
+                )
+            }
+        }
+    }
+
+    private fun postMotionPushNotification(title: String, text: String) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            2,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val alertNotification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        manager.notify(ALERT_NOTIFICATION_ID, alertNotification)
+    }
+
+    private fun clearMotionPushAlerts() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(ALERT_NOTIFICATION_ID)
+    }
+
+    private fun buildForegroundNotification(title: String, text: String): Notification {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = Intent(this, DahuaMotionPollingService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, FOREGROUND_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .addAction(0, "Stop Monitor", stopPendingIntent)
+            .build()
+    }
+
+    companion object {
+        private const val FOREGROUND_CHANNEL_ID = "camdeck_motion_monitor"
+        private const val ALERT_CHANNEL_ID = "camdeck_motion_alerts"
+        private const val FOREGROUND_NOTIFICATION_ID = 4102
+        private const val ALERT_NOTIFICATION_ID = 4103
+        private const val DEFAULT_POLL_INTERVAL_MS = 3000L
+        private const val CHANNEL_ALERT_COOLDOWN_MS = 15_000L
+
+        const val ACTION_START = "com.example.action.START_MOTION_POLLING"
+        const val ACTION_STOP = "com.example.action.STOP_MOTION_POLLING"
+        const val ACTION_UPDATE_SETTINGS = "com.example.action.UPDATE_MOTION_SETTINGS"
+
+        private const val EXTRA_CONFIG_JSON = "extra_config_json"
+        private const val EXTRA_CHANNEL_NAMES_JSON = "extra_channel_names_json"
+        private const val EXTRA_PUSH_ENABLED = "extra_push_enabled"
+        private const val EXTRA_TOAST_ENABLED = "extra_toast_enabled"
+        private const val EXTRA_POLL_INTERVAL_SEC = "extra_poll_interval_sec"
+
+        private val json = Json { encodeDefaults = true }
+
+        fun start(
+            context: Context,
+            config: DvrConnectionConfig,
+            channelNames: Map<Int, String>,
+            pushNotificationsEnabled: Boolean,
+            toastAlertsEnabled: Boolean,
+            pollIntervalSeconds: Int
+        ) {
+            val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_CONFIG_JSON, json.encodeToString(config))
+                putExtra(EXTRA_CHANNEL_NAMES_JSON, json.encodeToString(channelNames))
+                putExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
+                putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
+                putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
+            }
+            ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+
+        fun updateSettings(
+            context: Context,
+            pushNotificationsEnabled: Boolean,
+            toastAlertsEnabled: Boolean,
+            pollIntervalSeconds: Int
+        ) {
+            if (!MotionMonitorBus.isMonitoring.value) return
+            val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
+                action = ACTION_UPDATE_SETTINGS
+                putExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
+                putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
+                putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
+            }
+            context.applicationContext.startService(intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
+                action = ACTION_STOP
+            }
+            context.applicationContext.startService(intent)
+        }
+    }
+}
