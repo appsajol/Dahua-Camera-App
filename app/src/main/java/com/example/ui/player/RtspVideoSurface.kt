@@ -2,7 +2,11 @@ package com.example.ui.player
 
 import android.graphics.Bitmap
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -45,6 +49,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
@@ -84,28 +89,39 @@ fun RtspVideoSurface(
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     val exoPlayer = remember(context, compactErrorOverlay) {
+        val trackSelector = DefaultTrackSelector(context).apply {
+            if (compactErrorOverlay) {
+                parameters = buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                    .build()
+            }
+        }
         val loadControl = if (compactErrorOverlay) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 600,
-                    /* maxBufferMs = */ 1500,
-                    /* bufferForPlaybackMs = */ 250,
-                    /* bufferForPlaybackAfterRebufferMs = */ 500
+                    /* minBufferMs = */ 450,
+                    /* maxBufferMs = */ 1200,
+                    /* bufferForPlaybackMs = */ 200,
+                    /* bufferForPlaybackAfterRebufferMs = */ 400
                 )
+                .setTargetBufferBytes(512 * 1024)
+                .setBackBuffer(0, false)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         } else {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 1500,
-                    /* maxBufferMs = */ 3500,
-                    /* bufferForPlaybackMs = */ 400,
-                    /* bufferForPlaybackAfterRebufferMs = */ 800
+                    /* minBufferMs = */ 1200,
+                    /* maxBufferMs = */ 2500,
+                    /* bufferForPlaybackMs = */ 350,
+                    /* bufferForPlaybackAfterRebufferMs = */ 700
                 )
+                .setBackBuffer(0, false)
                 .build()
         }
 
         ExoPlayer.Builder(context)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .build()
     }
@@ -177,14 +193,17 @@ fun RtspVideoSurface(
 
     // Apply deep volume control and skip audio track decoding on muted multi-view tiles
     LaunchedEffect(muteAudio, volumeLevel, loudnessEnhancer, compactErrorOverlay) {
+        val disableAudio = muteAudio || volumeLevel <= 0.001f
         if (compactErrorOverlay) {
-            val disableAudio = muteAudio || volumeLevel <= 0.001f
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, disableAudio)
-                .build()
+            val alreadyDisabled = exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)
+            if (alreadyDisabled != disableAudio) {
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, disableAudio)
+                    .build()
+            }
         }
-        if (muteAudio || volumeLevel <= 0.001f) {
+        if (disableAudio) {
             exoPlayer.volume = 0f
             runCatching { loudnessEnhancer?.enabled = false }
         } else {
@@ -227,9 +246,45 @@ fun RtspVideoSurface(
 
     LaunchedEffect(captureSnapshotTrigger) {
         if (captureSnapshotTrigger > 0) {
-            val textureView = playerViewRef?.videoSurfaceView as? TextureView
-            val bitmap = runCatching { textureView?.bitmap }.getOrNull()
-            onSnapshotCaptured(bitmap)
+            val surface = playerViewRef?.videoSurfaceView
+            when (surface) {
+                is SurfaceView -> {
+                    if (surface.holder.surface.isValid && surface.width > 0 && surface.height > 0) {
+                        val bitmap = runCatching {
+                            Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
+                        }.getOrNull()
+                        if (bitmap == null) {
+                            onSnapshotCaptured(null)
+                        } else {
+                            runCatching {
+                                PixelCopy.request(
+                                    surface,
+                                    bitmap,
+                                    { result ->
+                                        if (result == PixelCopy.SUCCESS) {
+                                            onSnapshotCaptured(bitmap)
+                                        } else {
+                                            bitmap.recycle()
+                                            onSnapshotCaptured(null)
+                                        }
+                                    },
+                                    Handler(Looper.getMainLooper())
+                                )
+                            }.onFailure {
+                                bitmap.recycle()
+                                onSnapshotCaptured(null)
+                            }
+                        }
+                    } else {
+                        onSnapshotCaptured(null)
+                    }
+                }
+                is TextureView -> {
+                    val bitmap = runCatching { surface.bitmap }.getOrNull()
+                    onSnapshotCaptured(bitmap)
+                }
+                else -> onSnapshotCaptured(null)
+            }
         }
     }
 
@@ -247,7 +302,7 @@ fun RtspVideoSurface(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 val view = LayoutInflater.from(ctx).inflate(
-                    R.layout.rtsp_texture_player_view,
+                    R.layout.rtsp_surface_player_view,
                     null,
                     false
                 ) as PlayerView

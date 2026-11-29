@@ -418,10 +418,13 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             pushNotificationsEnabled = settings.pushNotificationsEnabled,
             toastAlertsEnabled = settings.toastAlertsEnabled,
             pollIntervalSeconds = settings.pollIntervalSeconds,
+            alertCooldownSeconds = settings.alertCooldownSeconds,
+            filterBriefGeneralMotion = settings.filterBriefGeneralMotion,
             detectHuman = settings.detectHuman,
             detectVehicle = settings.detectVehicle,
             detectAnimal = settings.detectAnimal,
             detectGeneralMotion = settings.detectGeneralMotion,
+            mutedMotionChannels = settings.mutedMotionChannels,
             emergencyWhistleEnabled = settings.emergencyWhistleEnabled,
             whistleSchedules = settings.perCameraWhistleSchedules,
             lightModes = settings.perCameraLightModes
@@ -619,6 +622,43 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setFilterBriefGeneralMotion(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(filterBriefGeneralMotion = enabled) }
+            syncServiceSettings(appSettings.value.copy(filterBriefGeneralMotion = enabled))
+        }
+    }
+
+    fun cycleAlertCooldown() {
+        val options = listOf(15, 30, 60, 120, 300)
+        viewModelScope.launch {
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                val idx = options.indexOf(current.alertCooldownSeconds)
+                val next = options[(idx + 1) % options.size]
+                updatedSettings = current.copy(alertCooldownSeconds = next)
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+        }
+    }
+
+    fun toggleMutedMotionChannel(channelNumber: Int) {
+        viewModelScope.launch {
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                val updatedMuted = if (channelNumber in current.mutedMotionChannels) {
+                    current.mutedMotionChannels - channelNumber
+                } else {
+                    current.mutedMotionChannels + channelNumber
+                }
+                updatedSettings = current.copy(mutedMotionChannels = updatedMuted)
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+        }
+    }
+
     fun setEmergencyWhistleEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesStore.updateAppSettings { it.copy(emergencyWhistleEnabled = enabled) }
@@ -739,12 +779,16 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cyclePollInterval() {
-        val intervals = listOf(2, 3, 5, 10)
+        val intervals = listOf(3, 5, 10, 15)
         viewModelScope.launch {
-            val current = appSettings.value.pollIntervalSeconds
-            val next = intervals[(intervals.indexOf(current) + 1) % intervals.size]
-            preferencesStore.updateAppSettings { it.copy(pollIntervalSeconds = next) }
-            syncServiceSettings(appSettings.value.copy(pollIntervalSeconds = next))
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                val idx = intervals.indexOf(current.pollIntervalSeconds)
+                val next = intervals[(idx + 1) % intervals.size]
+                updatedSettings = current.copy(pollIntervalSeconds = next)
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
         }
     }
 
@@ -754,10 +798,13 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             pushNotificationsEnabled = settings.pushNotificationsEnabled,
             toastAlertsEnabled = settings.toastAlertsEnabled,
             pollIntervalSeconds = settings.pollIntervalSeconds,
+            alertCooldownSeconds = settings.alertCooldownSeconds,
+            filterBriefGeneralMotion = settings.filterBriefGeneralMotion,
             detectHuman = settings.detectHuman,
             detectVehicle = settings.detectVehicle,
             detectAnimal = settings.detectAnimal,
             detectGeneralMotion = settings.detectGeneralMotion,
+            mutedMotionChannels = settings.mutedMotionChannels,
             emergencyWhistleEnabled = settings.emergencyWhistleEnabled,
             whistleSchedules = settings.perCameraWhistleSchedules,
             lightModes = settings.perCameraLightModes
@@ -1036,10 +1083,16 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         if (existing != null && existing.first == key) {
             return existing.second
         }
-        val okHttp = repository.createAuthenticatedHttpClient(session.config, context.applicationContext)
-        val loader = ImageLoader.Builder(context.applicationContext)
+        val appContext = context.applicationContext
+        val okHttp = repository.createAuthenticatedHttpClient(session.config, appContext)
+        val loader = ImageLoader.Builder(appContext)
             .okHttpClient(okHttp)
-            .crossfade(true)
+            .memoryCache {
+                coil.memory.MemoryCache.Builder(appContext)
+                    .maxSizePercent(0.10)
+                    .build()
+            }
+            .crossfade(false)
             .build()
         cachedSnapshotLoader = key to loader
         return loader

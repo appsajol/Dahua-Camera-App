@@ -17,7 +17,7 @@ class DvrUnreachableException(message: String) : IllegalStateException(message)
 class DahuaDvrRepository {
 
     fun createAuthenticatedHttpClient(config: DvrConnectionConfig, appContext: Context? = null): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+        val builder = sharedBaseHttpClient.newBuilder()
             .connectTimeout(4500, TimeUnit.MILLISECONDS)
             .readTimeout(5500, TimeUnit.MILLISECONDS)
             .authenticator(DigestAuthenticator(config.username, config.password))
@@ -262,37 +262,62 @@ class DahuaDvrRepository {
             return@withContext Result.success(SmartMotionPollResult(emptyMap(), true))
         }
         val baseUrl = config.buildHttpBaseUrl()
+        val endpointKeyPrefix = "${config.host.trim().lowercase()}:${config.httpPort}"
+        val nowMs = System.currentTimeMillis()
         coroutineScope {
-            val humanJob = if (detectHuman) {
+            val humanJob = if (detectHuman && !isEndpointCachedUnsupported("$endpointKeyPrefix:SmartMotionHuman", nowMs)) {
                 async {
-                    MotionDetectionCategory.HUMAN to executeMotionPollRequest(
+                    val res = executeMotionPollRequest(
                         client,
                         "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionHuman"
                     )
+                    if (res.isUnsupportedEndpointError()) {
+                        markEndpointUnsupported("$endpointKeyPrefix:SmartMotionHuman", nowMs)
+                    }
+                    MotionDetectionCategory.HUMAN to res
                 }
             } else null
 
-            val vehicleJob = if (detectVehicle) {
+            val vehicleJob = if (detectVehicle && !isEndpointCachedUnsupported("$endpointKeyPrefix:SmartMotionVehicle", nowMs)) {
                 async {
-                    MotionDetectionCategory.VEHICLE to executeMotionPollRequest(
+                    val res = executeMotionPollRequest(
                         client,
                         "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionVehicle"
                     )
+                    if (res.isUnsupportedEndpointError()) {
+                        markEndpointUnsupported("$endpointKeyPrefix:SmartMotionVehicle", nowMs)
+                    }
+                    MotionDetectionCategory.VEHICLE to res
                 }
             } else null
 
-            val animalJob = if (detectAnimal) {
+            val animalJob = if (detectAnimal && !isEndpointCachedUnsupported("$endpointKeyPrefix:SmartMotionAnimalAll", nowMs)) {
                 async {
-                    val primary = executeMotionPollRequest(
-                        client,
-                        "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionAnimal"
-                    )
+                    val primary = if (!isEndpointCachedUnsupported("$endpointKeyPrefix:SmartMotionAnimal", nowMs)) {
+                        executeMotionPollRequest(
+                            client,
+                            "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=SmartMotionAnimal"
+                        ).also {
+                            if (it.isUnsupportedEndpointError()) {
+                                markEndpointUnsupported("$endpointKeyPrefix:SmartMotionAnimal", nowMs)
+                            }
+                        }
+                    } else {
+                        Result.failure(IllegalStateException("Cached unsupported"))
+                    }
                     val resolved = if (primary.isFailure && primary.exceptionOrNull() !is SecurityException) {
                         val alt = executeMotionPollRequest(
                             client,
                             "$baseUrl/cgi-bin/eventManager.cgi?action=getEventIndexes&code=AnimalDetection"
                         )
-                        if (alt.isSuccess) alt else primary
+                        if (alt.isSuccess) {
+                            alt
+                        } else {
+                            if (alt.isUnsupportedEndpointError() && primary.isUnsupportedEndpointError()) {
+                                markEndpointUnsupported("$endpointKeyPrefix:SmartMotionAnimalAll", nowMs)
+                            }
+                            primary
+                        }
                     } else {
                         primary
                     }
@@ -330,29 +355,9 @@ class DahuaDvrRepository {
             }
 
             if (!anySuccess) {
-                // Automatic fallback to VideoMotion / All when DVR rejects SMD CGI endpoints
-                // so motion notifications & alarms never silently stop on non-SMD DVRs.
-                if (!detectGeneralMotion) {
-                    val fallbackResult = pollActiveMotionChannels(client, config)
-                    fallbackResult.exceptionOrNull()?.let { err ->
-                        if (err is SecurityException) {
-                            return@coroutineScope Result.failure(err)
-                        }
-                    }
-                    fallbackResult.onSuccess { channels ->
-                        channels.forEach { ch -> channelMap[ch] = MotionDetectionCategory.GENERAL }
-                        return@coroutineScope Result.success(
-                            SmartMotionPollResult(
-                                channelCategories = channelMap,
-                                anyEndpointSucceeded = true,
-                                usedGeneralFallback = true
-                            )
-                        )
-                    }
-                }
                 val allExceptions = results.mapNotNull { it.second.exceptionOrNull() }
                 val firstHttpError = allExceptions.firstOrNull { it is IllegalStateException }
-                if (firstHttpError != null) {
+                if (firstHttpError != null || results.isEmpty()) {
                     return@coroutineScope Result.success(SmartMotionPollResult(emptyMap(), false))
                 }
                 return@coroutineScope Result.failure(
@@ -489,6 +494,35 @@ class DahuaDvrRepository {
     }
 
     companion object {
+        private val sharedBaseHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        private const val UNSUPPORTED_ENDPOINT_TTL_MS = 5 * 60_000L
+        private val unsupportedEventEndpoints = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+        private fun isEndpointCachedUnsupported(key: String, nowMs: Long): Boolean {
+            val cachedAt = unsupportedEventEndpoints[key] ?: return false
+            if (nowMs - cachedAt > UNSUPPORTED_ENDPOINT_TTL_MS) {
+                unsupportedEventEndpoints.remove(key)
+                return false
+            }
+            return true
+        }
+
+        private fun markEndpointUnsupported(key: String, nowMs: Long) {
+            unsupportedEventEndpoints[key] = nowMs
+        }
+
+        private fun Result<Set<Int>>.isUnsupportedEndpointError(): Boolean {
+            val err = exceptionOrNull() as? IllegalStateException ?: return false
+            return err.message?.contains("unsupported", ignoreCase = true) == true ||
+                err.message?.contains("HTTP 400") == true ||
+                err.message?.contains("HTTP 404") == true
+        }
+
         /**
          * Parses Dahua CGI key-value output like:
          * table.ChannelTitle[0].Name=Front Gate

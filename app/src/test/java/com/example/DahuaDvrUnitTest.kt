@@ -378,4 +378,19 @@ class DahuaDvrUnitTest {
             com.example.ui.components.verifyDvrCredentialPassword("", "")
         )
     }
+
+    @Test
+    fun `AppSettings defaults block general insect motion and apply 60s alert cooldown`() {
+        val defaults = com.example.data.AppSettings()
+        org.junit.Assert.assertFalse(defaults.detectGeneralMotion)
+        org.junit.Assert.assertTrue(defaults.filterBriefGeneralMotion)
+        assertEquals(60, defaults.alertCooldownSeconds)
+        assertEquals(5, defaults.pollIntervalSeconds)
+        org.junit.Assert.assertFalse(defaults.isChannelMotionMuted(1))
+
+        val mutedCh2 = defaults.copy(mutedMotionChannels = setOf(2, 4))
+        org.junit.Assert.assertFalse(mutedCh2.isChannelMotionMuted(1))
+        org.junit.Assert.assertTrue(mutedCh2.isChannelMotionMuted(2))
+        org.junit.Assert.assertTrue(mutedCh2.isChannelMotionMuted(4))
+    }
 }

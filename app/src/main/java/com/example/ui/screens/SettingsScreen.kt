@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,13 +33,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -97,6 +103,9 @@ fun SettingsScreen(
     onSetDetectAnimal: (Boolean) -> Unit = {},
     onSetDetectVehicle: (Boolean) -> Unit = {},
     onSetDetectGeneralMotion: (Boolean) -> Unit = {},
+    onSetFilterBriefGeneralMotion: (Boolean) -> Unit = {},
+    onCycleAlertCooldown: () -> Unit = {},
+    onToggleMutedMotionChannel: (Int) -> Unit = {},
     onSetEmergencyWhistleEnabled: (Boolean) -> Unit = {},
     onSetCameraWhistleEnabled: (Int, Boolean) -> Unit = { _, _ -> },
     onSetCameraWhistleWindow: (Int, Int, Int) -> Unit = { _, _, _ -> },
@@ -215,6 +224,8 @@ fun SettingsScreen(
                     ) {
                         NotificationsSettingsCard(
                             settings = settings,
+                            activeChannels = activeChannels,
+                            fallbackChannelCount = fallbackChannelCount,
                             isMotionMonitoringActive = isMotionMonitoringActive,
                             motionStatusMessage = motionStatusMessage,
                             onTogglePush = requestPushToggle,
@@ -224,6 +235,9 @@ fun SettingsScreen(
                             onSetDetectAnimal = onSetDetectAnimal,
                             onSetDetectVehicle = onSetDetectVehicle,
                             onSetDetectGeneralMotion = onSetDetectGeneralMotion,
+                            onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                            onCycleAlertCooldown = onCycleAlertCooldown,
+                            onToggleMutedMotionChannel = onToggleMutedMotionChannel,
                             onCyclePollInterval = onCyclePollInterval,
                             onTestNotification = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -296,6 +310,8 @@ fun SettingsScreen(
                 ) {
                     NotificationsSettingsCard(
                         settings = settings,
+                        activeChannels = activeChannels,
+                        fallbackChannelCount = fallbackChannelCount,
                         isMotionMonitoringActive = isMotionMonitoringActive,
                         motionStatusMessage = motionStatusMessage,
                         onTogglePush = requestPushToggle,
@@ -305,6 +321,9 @@ fun SettingsScreen(
                         onSetDetectAnimal = onSetDetectAnimal,
                         onSetDetectVehicle = onSetDetectVehicle,
                         onSetDetectGeneralMotion = onSetDetectGeneralMotion,
+                        onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                        onCycleAlertCooldown = onCycleAlertCooldown,
+                        onToggleMutedMotionChannel = onToggleMutedMotionChannel,
                         onCyclePollInterval = onCyclePollInterval,
                         onTestNotification = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -363,9 +382,12 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotificationsSettingsCard(
     settings: AppSettings,
+    activeChannels: List<CameraChannel>,
+    fallbackChannelCount: Int,
     isMotionMonitoringActive: Boolean,
     motionStatusMessage: String?,
     onTogglePush: () -> Unit,
@@ -375,9 +397,27 @@ private fun NotificationsSettingsCard(
     onSetDetectAnimal: (Boolean) -> Unit,
     onSetDetectVehicle: (Boolean) -> Unit,
     onSetDetectGeneralMotion: (Boolean) -> Unit,
+    onSetFilterBriefGeneralMotion: (Boolean) -> Unit,
+    onCycleAlertCooldown: () -> Unit,
+    onToggleMutedMotionChannel: (Int) -> Unit,
     onCyclePollInterval: () -> Unit,
     onTestNotification: () -> Unit
 ) {
+    val displayChannels = remember(activeChannels, fallbackChannelCount) {
+        if (activeChannels.isNotEmpty()) {
+            activeChannels.map { it.channelNumber to it.name }
+        } else {
+            val count = fallbackChannelCount.coerceIn(4, 16)
+            (1..count).map { ch -> ch to "Camera ${ch.toString().padStart(2, '0')}" }
+        }
+    }
+    val cooldownLabel = remember(settings.alertCooldownSeconds) {
+        if (settings.alertCooldownSeconds >= 60 && settings.alertCooldownSeconds % 60 == 0) {
+            "${settings.alertCooldownSeconds / 60} min"
+        } else {
+            "${settings.alertCooldownSeconds} sec"
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -459,13 +499,106 @@ private fun NotificationsSettingsCard(
         )
 
         SettingsToggleRow(
-            title = "General Pixel Motion (Insects / All)",
-            subtitle = "Keep OFF to block flying insects & shadows; turn ON only if DVR lacks SMD AI",
+            title = "General Motion (Insects / Plants)",
+            subtitle = "Keep OFF to block flying insects & swaying trees; turn ON only if DVR lacks SMD AI",
             icon = Icons.Rounded.Sensors,
             checked = settings.detectGeneralMotion,
             onToggle = { onSetDetectGeneralMotion(!settings.detectGeneralMotion) },
             modifier = Modifier.testTag("detect_general_motion_toggle")
         )
+
+        SettingsToggleRow(
+            title = "Anti-Insect Brief Motion Filter",
+            subtitle = "Require 2 consecutive motion polls in General Motion so brief insects & shadows are ignored",
+            icon = Icons.Rounded.FilterAlt,
+            checked = settings.filterBriefGeneralMotion,
+            onToggle = { onSetFilterBriefGeneralMotion(!settings.filterBriefGeneralMotion) },
+            modifier = Modifier.testTag("filter_brief_general_toggle")
+        )
+
+        Surface(
+            onClick = onCycleAlertCooldown,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("alert_cooldown_button"),
+            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = TvSurfaceElevated,
+                contentColor = TvTextPrimary,
+                focusedContainerColor = TvSurfaceVariant,
+                focusedContentColor = Color.White
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
+                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = null,
+                        tint = TvPrimary
+                    )
+                    Column {
+                        Text(
+                            text = "Alert Repeat Cooldown",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Minimum wait per camera before alerting again (tap to cycle)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvTextSecondary
+                        )
+                    }
+                }
+                Text(
+                    text = cooldownLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TvPrimary
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(TvSurfaceElevated)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Camera Alert Channels (Tap to Mute Outdoor/Noisy Cameras)",
+                style = MaterialTheme.typography.labelLarge,
+                color = TvTextPrimary
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                displayChannels.forEach { (chNumber, chName) ->
+                    val isMuted = settings.isChannelMotionMuted(chNumber)
+                    TvActionChip(
+                        label = if (isMuted) "CH ${chNumber.toString().padStart(2, '0')} Muted" else "CH ${chNumber.toString().padStart(2, '0')} • $chName",
+                        icon = if (isMuted) Icons.Rounded.VideocamOff else Icons.Rounded.Videocam,
+                        selected = !isMuted,
+                        onClick = { onToggleMutedMotionChannel(chNumber) },
+                        modifier = Modifier.testTag("camera_alert_mute_$chNumber")
+                    )
+                }
+            }
+        }
 
         Surface(
             onClick = onCyclePollInterval,

@@ -63,6 +63,12 @@ class DahuaMotionPollingService : Service() {
     private var pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
 
     @Volatile
+    private var alertCooldownMs: Long = DEFAULT_ALERT_COOLDOWN_MS
+
+    @Volatile
+    private var filterBriefGeneralMotion: Boolean = true
+
+    @Volatile
     private var detectHuman: Boolean = true
 
     @Volatile
@@ -73,6 +79,9 @@ class DahuaMotionPollingService : Service() {
 
     @Volatile
     private var detectGeneralMotion: Boolean = false
+
+    @Volatile
+    private var mutedMotionChannels: Set<Int> = emptySet()
 
     @Volatile
     private var emergencyWhistleEnabled: Boolean = false
@@ -102,10 +111,19 @@ class DahuaMotionPollingService : Service() {
             ACTION_UPDATE_SETTINGS -> {
                 pushNotificationsEnabled = intent.getBooleanExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 toastAlertsEnabled = intent.getBooleanExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
+                filterBriefGeneralMotion = intent.getBooleanExtra(EXTRA_FILTER_BRIEF_GENERAL, filterBriefGeneralMotion)
                 detectHuman = intent.getBooleanExtra(EXTRA_DETECT_HUMAN, detectHuman)
                 detectVehicle = intent.getBooleanExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
                 detectAnimal = intent.getBooleanExtra(EXTRA_DETECT_ANIMAL, detectAnimal)
                 detectGeneralMotion = intent.getBooleanExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
+                intent.getIntArrayExtra(EXTRA_MUTED_CHANNELS)?.let { arr ->
+                    mutedMotionChannels = arr.toSet()
+                }
+                val cooldownSec = intent.getIntExtra(
+                    EXTRA_ALERT_COOLDOWN_SEC,
+                    (alertCooldownMs / 1000L).toInt()
+                ).coerceIn(10, 600)
+                alertCooldownMs = cooldownSec * 1000L
                 emergencyWhistleEnabled = intent.getBooleanExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
                 intent.getStringExtra(EXTRA_WHISTLE_SCHEDULES_JSON)?.let { raw ->
                     runCatching { json.decodeFromString<Map<Int, CameraWhistleSchedule>>(raw) }
@@ -128,7 +146,7 @@ class DahuaMotionPollingService : Service() {
                 if (!emergencyWhistleEnabled) {
                     EmergencyWhistlePlayer.stopWhistle()
                 }
-                val sec = intent.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3).coerceIn(2, 30)
+                val sec = intent.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 5).coerceIn(2, 30)
                 pollIntervalMs = sec * 1000L
                 if (!pushNotificationsEnabled) {
                     clearMotionPushAlerts()
@@ -142,10 +160,14 @@ class DahuaMotionPollingService : Service() {
 
                 pushNotificationsEnabled = intent?.getBooleanExtra(EXTRA_PUSH_ENABLED, true) ?: true
                 toastAlertsEnabled = intent?.getBooleanExtra(EXTRA_TOAST_ENABLED, true) ?: true
+                filterBriefGeneralMotion = intent?.getBooleanExtra(EXTRA_FILTER_BRIEF_GENERAL, true) ?: true
                 detectHuman = intent?.getBooleanExtra(EXTRA_DETECT_HUMAN, true) ?: true
                 detectVehicle = intent?.getBooleanExtra(EXTRA_DETECT_VEHICLE, true) ?: true
                 detectAnimal = intent?.getBooleanExtra(EXTRA_DETECT_ANIMAL, true) ?: true
                 detectGeneralMotion = intent?.getBooleanExtra(EXTRA_DETECT_GENERAL, false) ?: false
+                mutedMotionChannels = intent?.getIntArrayExtra(EXTRA_MUTED_CHANNELS)?.toSet() ?: emptySet()
+                val cooldownSec = intent?.getIntExtra(EXTRA_ALERT_COOLDOWN_SEC, 60)?.coerceIn(10, 600) ?: 60
+                alertCooldownMs = cooldownSec * 1000L
                 emergencyWhistleEnabled = intent?.getBooleanExtra(EXTRA_WHISTLE_ENABLED, false) ?: false
                 perCameraWhistleSchedules = intent?.getStringExtra(EXTRA_WHISTLE_SCHEDULES_JSON)?.let { raw ->
                     runCatching { json.decodeFromString<Map<Int, CameraWhistleSchedule>>(raw) }.getOrNull()
@@ -153,7 +175,7 @@ class DahuaMotionPollingService : Service() {
                 perCameraLightModes = intent?.getStringExtra(EXTRA_LIGHT_MODES_JSON)?.let { raw ->
                     runCatching { json.decodeFromString<Map<Int, CameraLightMode>>(raw) }.getOrNull()
                 } ?: emptyMap()
-                val sec = intent?.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3)?.coerceIn(2, 30) ?: 3
+                val sec = intent?.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 5)?.coerceIn(2, 30) ?: 5
                 pollIntervalMs = sec * 1000L
 
                 val config = configJson?.let {
@@ -216,7 +238,16 @@ class DahuaMotionPollingService : Service() {
 
         pollingJob = serviceScope.launch {
             var consecutiveFailures = 0
+            val consecutiveGeneralCounts = mutableMapOf<Int, Int>()
             while (isActive) {
+                if (!detectHuman && !detectVehicle && !detectAnimal && !detectGeneralMotion) {
+                    consecutiveGeneralCounts.clear()
+                    MotionMonitorBus.setMonitoringState(true, "All motion detection filters paused")
+                    MotionMonitorBus.updateActiveChannels(emptySet())
+                    delay(maxOf(pollIntervalMs, 12_000L))
+                    continue
+                }
+
                 val pollResult = repository.pollSmartMotionEvents(
                     client = client,
                     config = config,
@@ -228,33 +259,53 @@ class DahuaMotionPollingService : Service() {
                 pollResult.fold(
                     onSuccess = { smartResult ->
                         consecutiveFailures = 0
-                        val activeMap = smartResult.channelCategories
-                        val activeChannels = activeMap.keys.toSet()
+                        val muted = mutedMotionChannels
+                        val unmutedMap = if (muted.isEmpty()) {
+                            smartResult.channelCategories
+                        } else {
+                            smartResult.channelCategories.filterKeys { it !in muted }
+                        }
+
+                        // Clear brief-motion streak for channels no longer reporting GENERAL motion
+                        consecutiveGeneralCounts.keys.removeAll { ch ->
+                            unmutedMap[ch] != MotionDetectionCategory.GENERAL
+                        }
+                        val sustainedMap = unmutedMap.filter { (ch, category) ->
+                            if (category == MotionDetectionCategory.GENERAL && filterBriefGeneralMotion) {
+                                val streak = (consecutiveGeneralCounts[ch] ?: 0) + 1
+                                consecutiveGeneralCounts[ch] = streak
+                                streak >= 2
+                            } else {
+                                true
+                            }
+                        }
+
+                        val activeChannels = sustainedMap.keys.toSet()
 
                         val statusText = when {
-                            !detectHuman && !detectVehicle && !detectAnimal && !detectGeneralMotion ->
-                                "All detection filters disabled"
-                            smartResult.usedGeneralFallback ->
-                                "Active (Motion fallback — SMD CGI unsupported) • ${config.host}"
                             !smartResult.anyEndpointSucceeded && !detectGeneralMotion ->
-                                "SMD AI CGI unsupported by DVR — enable General Motion in Alert Rules if needed"
+                                "SmartMotion (SMD) CGI unavailable • General Motion OFF (Insects/Plants blocked)"
                             else -> {
                                 val activeLabels = buildList {
                                     if (detectHuman) add("Human")
                                     if (detectAnimal) add("Animal")
                                     if (detectVehicle) add("Vehicle")
-                                    if (detectGeneralMotion) add("All Motion")
+                                    if (detectGeneralMotion) {
+                                        add(if (filterBriefGeneralMotion) "Sustained Motion" else "All Motion")
+                                    }
                                 }.joinToString(", ")
-                                "Active (${activeLabels}) • ${config.host}"
+                                val mutedSuffix = if (muted.isNotEmpty()) " • ${muted.size} CH muted" else ""
+                                "Active ($activeLabels$mutedSuffix) • ${config.host}"
                             }
                         }
                         MotionMonitorBus.setMonitoringState(true, statusText)
                         MotionMonitorBus.updateActiveChannels(activeChannels)
 
                         val now = System.currentTimeMillis()
-                        val newlyTriggered = activeMap.entries.filter { (ch, _) ->
+                        val cooldown = alertCooldownMs
+                        val newlyTriggered = sustainedMap.entries.filter { (ch, _) ->
                             val lastSeen = lastNotifiedTimestamps[ch] ?: 0L
-                            now - lastSeen >= CHANNEL_ALERT_COOLDOWN_MS
+                            now - lastSeen >= cooldown
                         }
 
                         if (newlyTriggered.isNotEmpty()) {
@@ -428,8 +479,8 @@ class DahuaMotionPollingService : Service() {
         private const val ALERT_CHANNEL_ID = "camdeck_motion_alerts_v2"
         private const val FOREGROUND_NOTIFICATION_ID = 4102
         private const val ALERT_NOTIFICATION_ID = 4103
-        private const val DEFAULT_POLL_INTERVAL_MS = 3000L
-        private const val CHANNEL_ALERT_COOLDOWN_MS = 15_000L
+        private const val DEFAULT_POLL_INTERVAL_MS = 5000L
+        private const val DEFAULT_ALERT_COOLDOWN_MS = 60_000L
         private const val INTELLIGENT_LIGHT_HOLD_MS = 45_000L
 
         const val ACTION_START = "com.example.action.START_MOTION_POLLING"
@@ -442,10 +493,13 @@ class DahuaMotionPollingService : Service() {
         private const val EXTRA_PUSH_ENABLED = "extra_push_enabled"
         private const val EXTRA_TOAST_ENABLED = "extra_toast_enabled"
         private const val EXTRA_POLL_INTERVAL_SEC = "extra_poll_interval_sec"
+        private const val EXTRA_ALERT_COOLDOWN_SEC = "extra_alert_cooldown_sec"
+        private const val EXTRA_FILTER_BRIEF_GENERAL = "extra_filter_brief_general"
         private const val EXTRA_DETECT_HUMAN = "extra_detect_human"
         private const val EXTRA_DETECT_VEHICLE = "extra_detect_vehicle"
         private const val EXTRA_DETECT_ANIMAL = "extra_detect_animal"
         private const val EXTRA_DETECT_GENERAL = "extra_detect_general"
+        private const val EXTRA_MUTED_CHANNELS = "extra_muted_channels"
         private const val EXTRA_WHISTLE_ENABLED = "extra_whistle_enabled"
         private const val EXTRA_WHISTLE_SCHEDULES_JSON = "extra_whistle_schedules_json"
         private const val EXTRA_LIGHT_MODES_JSON = "extra_light_modes_json"
@@ -535,10 +589,13 @@ class DahuaMotionPollingService : Service() {
             pushNotificationsEnabled: Boolean,
             toastAlertsEnabled: Boolean,
             pollIntervalSeconds: Int,
+            alertCooldownSeconds: Int = 60,
+            filterBriefGeneralMotion: Boolean = true,
             detectHuman: Boolean = true,
             detectVehicle: Boolean = true,
             detectAnimal: Boolean = true,
             detectGeneralMotion: Boolean = false,
+            mutedMotionChannels: Set<Int> = emptySet(),
             emergencyWhistleEnabled: Boolean = false,
             whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
             lightModes: Map<Int, CameraLightMode> = emptyMap()
@@ -550,10 +607,13 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
+                putExtra(EXTRA_ALERT_COOLDOWN_SEC, alertCooldownSeconds)
+                putExtra(EXTRA_FILTER_BRIEF_GENERAL, filterBriefGeneralMotion)
                 putExtra(EXTRA_DETECT_HUMAN, detectHuman)
                 putExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
                 putExtra(EXTRA_DETECT_ANIMAL, detectAnimal)
                 putExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
+                putExtra(EXTRA_MUTED_CHANNELS, mutedMotionChannels.toIntArray())
                 putExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
                 putExtra(EXTRA_WHISTLE_SCHEDULES_JSON, json.encodeToString(whistleSchedules))
                 putExtra(EXTRA_LIGHT_MODES_JSON, json.encodeToString(lightModes))
@@ -568,10 +628,13 @@ class DahuaMotionPollingService : Service() {
             pushNotificationsEnabled: Boolean,
             toastAlertsEnabled: Boolean,
             pollIntervalSeconds: Int,
+            alertCooldownSeconds: Int = 60,
+            filterBriefGeneralMotion: Boolean = true,
             detectHuman: Boolean = true,
             detectVehicle: Boolean = true,
             detectAnimal: Boolean = true,
             detectGeneralMotion: Boolean = false,
+            mutedMotionChannels: Set<Int> = emptySet(),
             emergencyWhistleEnabled: Boolean = false,
             whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
             lightModes: Map<Int, CameraLightMode> = emptyMap()
@@ -582,10 +645,13 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
+                putExtra(EXTRA_ALERT_COOLDOWN_SEC, alertCooldownSeconds)
+                putExtra(EXTRA_FILTER_BRIEF_GENERAL, filterBriefGeneralMotion)
                 putExtra(EXTRA_DETECT_HUMAN, detectHuman)
                 putExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
                 putExtra(EXTRA_DETECT_ANIMAL, detectAnimal)
                 putExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
+                putExtra(EXTRA_MUTED_CHANNELS, mutedMotionChannels.toIntArray())
                 putExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
                 putExtra(EXTRA_WHISTLE_SCHEDULES_JSON, json.encodeToString(whistleSchedules))
                 putExtra(EXTRA_LIGHT_MODES_JSON, json.encodeToString(lightModes))

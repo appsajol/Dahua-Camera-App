@@ -119,7 +119,6 @@ fun CamDeckTvApp(
     val activeMotionChannels by viewModel.activeMotionChannels.collectAsStateWithLifecycle()
     val latestMotionAlert by viewModel.latestMotionAlert.collectAsStateWithLifecycle()
     val recentMotionAlerts by viewModel.recentMotionAlerts.collectAsStateWithLifecycle()
-    val credentialSaveStatus by viewModel.credentialSaveStatus.collectAsStateWithLifecycle()
     val cameraLightOnChannels by viewModel.cameraLightOnChannels.collectAsStateWithLifecycle()
     val lightCommandChannels by viewModel.lightCommandChannels.collectAsStateWithLifecycle()
     val isWhistlePlaying by viewModel.isWhistlePlaying.collectAsStateWithLifecycle()
@@ -254,6 +253,8 @@ fun CamDeckTvApp(
                     onSetDetectAnimal = viewModel::setDetectAnimal,
                     onSetDetectVehicle = viewModel::setDetectVehicle,
                     onSetDetectGeneralMotion = viewModel::setDetectGeneralMotion,
+                    onSetFilterBriefGeneralMotion = viewModel::setFilterBriefGeneralMotion,
+                    onCycleAlertCooldown = viewModel::cycleAlertCooldown,
                     onStepMasterVolume = { delta -> viewModel.stepChannelVolume(null, delta) },
                     onToggleMasterMute = viewModel::toggleMute,
                     onSelectQuadAudioChannel = viewModel::setQuadAudioChannel,
@@ -349,6 +350,9 @@ fun CamDeckTvApp(
                     onSetDetectAnimal = viewModel::setDetectAnimal,
                     onSetDetectVehicle = viewModel::setDetectVehicle,
                     onSetDetectGeneralMotion = viewModel::setDetectGeneralMotion,
+                    onSetFilterBriefGeneralMotion = viewModel::setFilterBriefGeneralMotion,
+                    onCycleAlertCooldown = viewModel::cycleAlertCooldown,
+                    onToggleMutedMotionChannel = viewModel::toggleMutedMotionChannel,
                     onSetEmergencyWhistleEnabled = viewModel::setEmergencyWhistleEnabled,
                     onSetCameraWhistleEnabled = viewModel::setCameraWhistleEnabled,
                     onSetCameraWhistleWindow = viewModel::setCameraWhistleWindow,

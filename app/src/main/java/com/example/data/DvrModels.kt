@@ -216,11 +216,14 @@ data class AppSettings(
     val pushNotificationsEnabled: Boolean = true,
     val toastAlertsEnabled: Boolean = true,
     val autoStartMotionPolling: Boolean = true,
-    val pollIntervalSeconds: Int = 3,
+    val pollIntervalSeconds: Int = 5,
+    val alertCooldownSeconds: Int = 60,
+    val filterBriefGeneralMotion: Boolean = true,
     val detectHuman: Boolean = true,
     val detectVehicle: Boolean = true,
     val detectAnimal: Boolean = true,
     val detectGeneralMotion: Boolean = false,
+    val mutedMotionChannels: Set<Int> = emptySet(),
     val emergencyWhistleEnabled: Boolean = false,
     val pinQuadMenu: Boolean = false,
     val perCameraWhistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
@@ -238,6 +241,8 @@ data class AppSettings(
             masterVolume.coerceIn(0f, 2.0f)
         }
     }
+
+    fun isChannelMotionMuted(channelNumber: Int): Boolean = channelNumber in mutedMotionChannels
 
     fun whistleScheduleFor(channelNumber: Int): CameraWhistleSchedule {
         return perCameraWhistleSchedules[channelNumber] ?: CameraWhistleSchedule()

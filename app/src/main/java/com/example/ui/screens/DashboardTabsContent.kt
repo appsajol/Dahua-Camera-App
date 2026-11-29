@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -103,6 +105,8 @@ fun EventsTabContent(
     onSetDetectAnimal: (Boolean) -> Unit = {},
     onSetDetectVehicle: (Boolean) -> Unit = {},
     onSetDetectGeneralMotion: (Boolean) -> Unit = {},
+    onSetFilterBriefGeneralMotion: (Boolean) -> Unit = {},
+    onCycleAlertCooldown: () -> Unit = {},
     onTestNotification: () -> Boolean,
     onClearAlerts: () -> Unit,
     onOpenChannel: (Int) -> Unit,
@@ -276,11 +280,34 @@ fun EventsTabContent(
             }
             item {
                 TvActionChip(
-                    label = "All Motion (Insects)",
+                    label = "General (Insects/Trees)",
                     icon = Icons.Rounded.Sensors,
                     selected = appSettings.detectGeneralMotion,
                     onClick = { onSetDetectGeneralMotion(!appSettings.detectGeneralMotion) },
                     modifier = Modifier.testTag("filter_general_motion_chip")
+                )
+            }
+            item {
+                TvActionChip(
+                    label = if (appSettings.filterBriefGeneralMotion) "Anti-Insect: ON" else "Anti-Insect: OFF",
+                    icon = Icons.Rounded.FilterAlt,
+                    selected = appSettings.filterBriefGeneralMotion,
+                    onClick = { onSetFilterBriefGeneralMotion(!appSettings.filterBriefGeneralMotion) },
+                    modifier = Modifier.testTag("filter_anti_insect_chip")
+                )
+            }
+            item {
+                val cooldownLabel = if (appSettings.alertCooldownSeconds >= 60 && appSettings.alertCooldownSeconds % 60 == 0) {
+                    "${appSettings.alertCooldownSeconds / 60}m"
+                } else {
+                    "${appSettings.alertCooldownSeconds}s"
+                }
+                TvActionChip(
+                    label = "Cooldown: $cooldownLabel",
+                    icon = Icons.Rounded.Timer,
+                    selected = true,
+                    onClick = onCycleAlertCooldown,
+                    modifier = Modifier.testTag("events_cooldown_chip")
                 )
             }
         }

@@ -95,6 +95,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -197,6 +198,8 @@ fun ChannelDashboardScreen(
     onSetDetectAnimal: (Boolean) -> Unit = {},
     onSetDetectVehicle: (Boolean) -> Unit = {},
     onSetDetectGeneralMotion: (Boolean) -> Unit = {},
+    onSetFilterBriefGeneralMotion: (Boolean) -> Unit = {},
+    onCycleAlertCooldown: () -> Unit = {},
     onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
@@ -225,24 +228,18 @@ fun ChannelDashboardScreen(
         session.channels.isNotEmpty()
     val isQuadMenuPinned = appSettings.pinQuadMenu
     var isQuadHudVisible by remember { mutableStateOf(true) }
-    val lastQuadInteractionElapsedMs = remember { longArrayOf(SystemClock.elapsedRealtime()) }
+    var quadInteractionTick by remember { mutableIntStateOf(0) }
     val isQuadImmersive = isQuadActive && !isQuadMenuPinned && !isQuadHudVisible
 
     LaunchedEffect(isQuadActive, isQuadMenuPinned) {
         isQuadHudVisible = true
-        lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+        quadInteractionTick++
     }
 
-    LaunchedEffect(isQuadActive, isQuadMenuPinned, isQuadHudVisible) {
+    LaunchedEffect(isQuadActive, isQuadMenuPinned, isQuadHudVisible, quadInteractionTick) {
         if (isQuadActive && !isQuadMenuPinned && isQuadHudVisible) {
-            lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
-            while (isQuadHudVisible) {
-                delay(1000L)
-                if (SystemClock.elapsedRealtime() - lastQuadInteractionElapsedMs[0] >= 20_000L) {
-                    isQuadHudVisible = false
-                    break
-                }
-            }
+            delay(20_000L)
+            isQuadHudVisible = false
         }
     }
 
@@ -271,7 +268,7 @@ fun ChannelDashboardScreen(
     ) {
         when {
             isQuadImmersive -> {
-                lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+                quadInteractionTick++
                 isQuadHudVisible = true
             }
             gridLayoutMode == GridLayoutMode.QUAD_LIVE -> onToggleGridLayout()
@@ -326,7 +323,7 @@ fun ChannelDashboardScreen(
             .background(if (isQuadImmersive) Color.Black else TvBackground)
             .onPreviewKeyEvent { event ->
                 if (isQuadActive && !isQuadMenuPinned && event.type == KeyEventType.KeyDown) {
-                    lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+                    quadInteractionTick++
                     if (!isQuadHudVisible) {
                         isQuadHudVisible = true
                     }
@@ -338,7 +335,7 @@ fun ChannelDashboardScreen(
                     awaitPointerEventScope {
                         while (true) {
                             awaitPointerEvent(PointerEventPass.Initial)
-                            lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+                            quadInteractionTick++
                             if (!isQuadHudVisible) {
                                 isQuadHudVisible = true
                             }
@@ -418,6 +415,8 @@ fun ChannelDashboardScreen(
                         onSetDetectAnimal = onSetDetectAnimal,
                         onSetDetectVehicle = onSetDetectVehicle,
                         onSetDetectGeneralMotion = onSetDetectGeneralMotion,
+                        onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                        onCycleAlertCooldown = onCycleAlertCooldown,
                         onStepMasterVolume = onStepMasterVolume,
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
@@ -563,6 +562,8 @@ fun ChannelDashboardScreen(
                         onSetDetectAnimal = onSetDetectAnimal,
                         onSetDetectVehicle = onSetDetectVehicle,
                         onSetDetectGeneralMotion = onSetDetectGeneralMotion,
+                        onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                        onCycleAlertCooldown = onCycleAlertCooldown,
                         onStepMasterVolume = onStepMasterVolume,
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
@@ -714,6 +715,8 @@ private fun DashboardTabHost(
     onSetDetectAnimal: (Boolean) -> Unit,
     onSetDetectVehicle: (Boolean) -> Unit,
     onSetDetectGeneralMotion: (Boolean) -> Unit,
+    onSetFilterBriefGeneralMotion: (Boolean) -> Unit,
+    onCycleAlertCooldown: () -> Unit,
     onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
@@ -787,6 +790,8 @@ private fun DashboardTabHost(
                 onSetDetectAnimal = onSetDetectAnimal,
                 onSetDetectVehicle = onSetDetectVehicle,
                 onSetDetectGeneralMotion = onSetDetectGeneralMotion,
+                onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                onCycleAlertCooldown = onCycleAlertCooldown,
                 onOpenChannel = onOpenChannel,
                 onOpenSettings = onOpenSettings
             )
@@ -1576,7 +1581,9 @@ private fun ChannelThumbnailTile(
                     val snapshotReq = remember(channel.snapshotUrl, snapshotRefreshTick) {
                         ImageRequest.Builder(context)
                             .data("${channel.snapshotUrl}&t=$snapshotRefreshTick")
-                            .crossfade(true)
+                            .size(480, 270)
+                            .allowRgb565(true)
+                            .crossfade(false)
                             .build()
                     }
                     SubcomposeAsyncImage(
@@ -1973,15 +1980,16 @@ private fun QuadStreamTile(
                 modifier = Modifier.fillMaxSize()
             )
 
+            val topOverlayGradient = remember {
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xB3000000), Color.Transparent)
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopStart)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xB3000000), Color.Transparent)
-                        )
-                    )
+                    .background(topOverlayGradient)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
