@@ -938,7 +938,10 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                 updatedSettings
             }
             syncServiceSettings(updatedSettings)
-            if (mode == CameraLightMode.INTELLIGENT && session != null && !isMotionMonitoring.value) {
+            if ((mode == CameraLightMode.INTELLIGENT || mode == CameraLightMode.WHITE_LED_AUTO) &&
+                session != null &&
+                !isMotionMonitoring.value
+            ) {
                 startMotionMonitoring(session, updatedSettings)
             }
             _cameraLightOnChannels.update { current ->
@@ -990,7 +993,10 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                 updatedSettings
             }
             syncServiceSettings(updatedSettings)
-            if (mode == CameraLightMode.INTELLIGENT && session != null && !isMotionMonitoring.value) {
+            if ((mode == CameraLightMode.INTELLIGENT || mode == CameraLightMode.WHITE_LED_AUTO) &&
+                session != null &&
+                !isMotionMonitoring.value
+            ) {
                 startMotionMonitoring(session, updatedSettings)
             }
             _cameraLightOnChannels.update { current ->

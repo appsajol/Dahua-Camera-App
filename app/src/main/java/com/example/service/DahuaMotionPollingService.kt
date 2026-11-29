@@ -142,7 +142,8 @@ class DahuaMotionPollingService : Service() {
                         .onSuccess { updated ->
                             perCameraLightModes = updated
                             intelligentLightRevertJobs.entries.removeAll { (ch, job) ->
-                                if (updated[ch] != CameraLightMode.INTELLIGENT) {
+                                val mode = updated[ch]
+                                if (mode != CameraLightMode.INTELLIGENT && mode != CameraLightMode.WHITE_LED_AUTO) {
                                     job.cancel()
                                     true
                                 } else {
@@ -362,7 +363,6 @@ class DahuaMotionPollingService : Service() {
                             }
                             val cal = Calendar.getInstance()
                             val currentHour = cal.get(Calendar.HOUR_OF_DAY)
-                            val isNightTime = currentHour >= 18 || currentHour < 6
 
                             if (emergencyWhistleEnabled) {
                                 val currentMinuteOfDay = currentHour * 60 + cal.get(Calendar.MINUTE)
@@ -374,14 +374,19 @@ class DahuaMotionPollingService : Service() {
                                     EmergencyWhistlePlayer.playEmergencyWhistle(applicationContext)
                                 }
                             }
+                        }
 
-                            if (isNightTime) {
-                                newlyTriggered.forEach { (ch, category) ->
-                                    if (perCameraLightModes[ch] == CameraLightMode.INTELLIGENT &&
-                                        category == MotionDetectionCategory.HUMAN
-                                    ) {
-                                        triggerIntelligentNightWhiteLed(client, config, ch)
-                                    }
+                        // Smart / Intelligent & White-Auto night illumination: switch to white light when a target
+                        // or alarm event is detected and keep active until the target leaves the area.
+                        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                        val isNightTime = currentHour >= 18 || currentHour < 6
+                        if (isNightTime && sustainedMap.isNotEmpty()) {
+                            sustainedMap.keys.forEach { ch ->
+                                val lightMode = perCameraLightModes[ch]
+                                if (lightMode == CameraLightMode.INTELLIGENT ||
+                                    lightMode == CameraLightMode.WHITE_LED_AUTO
+                                ) {
+                                    triggerIntelligentNightWhiteLed(client, config, ch, lightMode)
                                 }
                             }
                         }
@@ -421,23 +426,27 @@ class DahuaMotionPollingService : Service() {
     private fun triggerIntelligentNightWhiteLed(
         client: okhttp3.OkHttpClient,
         config: DvrConnectionConfig,
-        channel: Int
+        channel: Int,
+        configuredMode: CameraLightMode
     ) {
+        val alreadyLit = intelligentLightRevertJobs[channel]?.isActive == true
         intelligentLightRevertJobs[channel]?.cancel()
         intelligentLightRevertJobs[channel] = serviceScope.launch {
-            DahuaLightController.setCameraLightMode(
-                client = client,
-                config = config,
-                channel = channel,
-                mode = CameraLightMode.WHITE_LED_ON
-            )
-            delay(INTELLIGENT_LIGHT_HOLD_MS)
-            if (perCameraLightModes[channel] == CameraLightMode.INTELLIGENT) {
+            if (!alreadyLit) {
                 DahuaLightController.setCameraLightMode(
                     client = client,
                     config = config,
                     channel = channel,
-                    mode = CameraLightMode.IR_NIGHT_VISION
+                    mode = CameraLightMode.WHITE_LED_ON
+                )
+            }
+            delay(INTELLIGENT_LIGHT_HOLD_MS)
+            if (perCameraLightModes[channel] == configuredMode) {
+                DahuaLightController.revertTriggeredWhiteLight(
+                    client = client,
+                    config = config,
+                    channel = channel,
+                    configuredMode = configuredMode
                 )
             }
         }

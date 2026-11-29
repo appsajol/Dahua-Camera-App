@@ -218,18 +218,21 @@ private data class LightModeOption(
 
 private data class LightModeGroup(
     val title: String,
+    val description: String,
     val options: List<LightModeOption>
 )
 
 private val DMSS_LIGHT_GROUPS = listOf(
     LightModeGroup(
         title = "Intelligent Mode",
+        description = "Uses IR by default; switches to white light on motion or alarm, then turns off",
         options = listOf(
             LightModeOption(CameraLightMode.INTELLIGENT, "Auto")
         )
     ),
     LightModeGroup(
         title = "White Light Mode",
+        description = "Keeps white LEDs active for full-color night vision or deterrence",
         options = listOf(
             LightModeOption(CameraLightMode.OFF, "Disable"),
             LightModeOption(CameraLightMode.WHITE_LED_ON, "Enable"),
@@ -238,6 +241,7 @@ private val DMSS_LIGHT_GROUPS = listOf(
     ),
     LightModeGroup(
         title = "IR Mode",
+        description = "Infrared light only for discreet black-and-white night vision",
         options = listOf(
             LightModeOption(CameraLightMode.IR_DISABLE, "Disable"),
             LightModeOption(CameraLightMode.IR_NIGHT_VISION, "Enable"),
@@ -253,7 +257,8 @@ fun CameraLightModeGroups(
     testTagPrefix: String,
     onSelectMode: (CameraLightMode) -> Unit,
     largeMode: Boolean = false,
-    firstItemFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    showDescriptions: Boolean = true,
+    firstItemFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -261,20 +266,28 @@ fun CameraLightModeGroups(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         DMSS_LIGHT_GROUPS.forEachIndexed { groupIdx, group ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     text = group.title,
                     style = MaterialTheme.typography.labelMedium,
-                    color = TvTextSecondary,
+                    color = TvTextPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
+                if (showDescriptions) {
+                    Text(
+                        text = group.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextSecondary
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     group.options.forEachIndexed { optIdx, option ->
                         val mode = option.mode
-                        val selected = activeMode == mode
+                        val selected = activeMode == mode ||
+                            (mode == CameraLightMode.INTELLIGENT && activeMode == CameraLightMode.AUTO)
                         val isWhiteActive = mode == CameraLightMode.WHITE_LED_ON || mode == CameraLightMode.WHITE_LED_AUTO
                         val chipModifier = Modifier
                             .testTag("${testTagPrefix}_${mode.name.lowercase()}")

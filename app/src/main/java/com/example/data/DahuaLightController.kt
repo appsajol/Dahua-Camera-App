@@ -112,6 +112,53 @@ object DahuaLightController {
         return false
     }
 
+    /**
+     * Turns off a temporary software-triggered White LED once the target leaves the area:
+     * restores native SmartLight/Auto config if supported, or sends coaxControlIO IO=2 to
+     * return coax dual-light cameras to discreet IR night vision.
+     */
+    fun revertTriggeredWhiteLight(
+        client: OkHttpClient,
+        config: DvrConnectionConfig,
+        channel: Int,
+        configuredMode: CameraLightMode
+    ): Boolean {
+        val baseUrl = config.buildHttpBaseUrl()
+        val restoreMode = when (configuredMode) {
+            CameraLightMode.WHITE_LED_AUTO -> CameraLightMode.WHITE_LED_AUTO
+            else -> CameraLightMode.INTELLIGENT
+        }
+        for (configName in LIGHT_CONFIG_NAMES) {
+            val getUrl = "$baseUrl/cgi-bin/configManager.cgi?action=getConfig&name=$configName"
+            val rawConfig = executeGet(client, getUrl) ?: continue
+            val dynamicUrls = buildDynamicSetConfigUrls(
+                baseUrl = baseUrl,
+                configName = configName,
+                rawBody = rawConfig,
+                channel = channel,
+                mode = restoreMode
+            )
+            for (url in dynamicUrls) {
+                if (executeGet(client, url) != null) {
+                    return true
+                }
+            }
+        }
+
+        val zeroBased = (channel - 1).coerceAtLeast(0)
+        val coaxOffUrls = listOf(
+            "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=2",
+            "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$zeroBased&info[0].Type=1&info[0].IO=2",
+            "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=2&info[0].IO=2"
+        )
+        for (url in coaxOffUrls) {
+            if (executeGet(client, url) != null) {
+                return true
+            }
+        }
+        return setCameraLightMode(client, config, channel, restoreMode)
+    }
+
     internal fun buildDynamicSetConfigUrls(
         baseUrl: String,
         configName: String,

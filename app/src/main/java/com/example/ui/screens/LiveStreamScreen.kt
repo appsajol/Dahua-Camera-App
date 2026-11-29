@@ -481,6 +481,7 @@ fun LiveStreamScreen(
                     activeMode = activeLightMode,
                     testTagPrefix = "live_light",
                     largeMode = isLargeHud,
+                    showDescriptions = false,
                     firstItemFocusRequester = lightPanelFocusRequester,
                     onSelectMode = { mode ->
                         onSetCameraLightMode(currentChannel.channelNumber, mode)

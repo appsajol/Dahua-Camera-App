@@ -387,7 +387,28 @@ private fun SettingsCategoryList(
         else -> "Off — tap to enable siren schedule"
     }
 
-    val lightSummary = "$totalChannels cameras • Intelligent, White Light, or IR control"
+    val channelNumbers = if (activeChannels.isNotEmpty()) {
+        activeChannels.map { it.channelNumber }
+    } else {
+        (1..totalChannels).toList()
+    }
+    val smartCount = channelNumbers.count {
+        val m = settings.lightModeFor(it)
+        m == CameraLightMode.INTELLIGENT || m == CameraLightMode.AUTO
+    }
+    val whiteCount = channelNumbers.count {
+        val m = settings.lightModeFor(it)
+        m == CameraLightMode.WHITE_LED_ON || m == CameraLightMode.WHITE_LED_AUTO
+    }
+    val irCount = channelNumbers.count {
+        val m = settings.lightModeFor(it)
+        m == CameraLightMode.IR_NIGHT_VISION || m == CameraLightMode.IR_AUTO
+    }
+    val lightSummary = buildList {
+        if (smartCount > 0) add("Smart: $smartCount")
+        if (whiteCount > 0) add("White: $whiteCount")
+        if (irCount > 0) add("IR: $irCount")
+    }.ifEmpty { listOf("$totalChannels cameras configured") }.joinToString(" • ")
 
     if (isMotionMonitoringActive && !motionStatusMessage.isNullOrBlank()) {
         Row(
