@@ -161,8 +161,8 @@ enum class ChannelFilterTab(val label: String) {
 @Serializable
 data class CameraWhistleSchedule(
     val enabled: Boolean = true,
-    val startMinutes: Int = 22 * 60, // Default 10:00 PM
-    val endMinutes: Int = 6 * 60     // Default 06:00 AM
+    val startMinutes: Int = 0, // 0..0 = 24 Hours (Always) until customized per camera
+    val endMinutes: Int = 0
 ) {
     fun isActiveAtMinute(minuteOfDay: Int): Boolean {
         if (!enabled) return false

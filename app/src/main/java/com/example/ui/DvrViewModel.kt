@@ -155,7 +155,11 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                 _globalQuality.value = if (last.preferMainStream) StreamQuality.MAIN else StreamQuality.SUB
                 _forceRtpTcpLive.value = last.forceRtpTcp
                 // Show saved DVR grid immediately on launch, then upgrade to live in background
-                _activeSession.value = repository.buildOfflineSession(last)
+                val offlineSession = repository.buildOfflineSession(last)
+                _activeSession.value = offlineSession
+                if (savedSettings.autoStartMotionPolling && (last.addMode == AddDeviceMode.IP_DOMAIN || savedSettings.emergencyWhistleEnabled)) {
+                    startMotionMonitoring(offlineSession, savedSettings)
+                }
                 val appContext = getApplication<Application>().applicationContext
                 repository.connect(last, appContext).onSuccess { liveSession ->
                     _activeSession.value = liveSession
@@ -433,6 +437,18 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             stopMotionMonitoring()
         } else {
             startMotionMonitoring()
+        }
+    }
+
+    fun ensureMotionMonitoringActiveIfAutoEnabled() {
+        val session = _activeSession.value ?: return
+        val settings = appSettings.value
+        if (!isMotionMonitoring.value &&
+            (settings.autoStartMotionPolling || settings.emergencyWhistleEnabled) &&
+            session.config.host.isNotBlank() &&
+            (session.httpApiAvailable || session.config.addMode == AddDeviceMode.IP_DOMAIN)
+        ) {
+            startMotionMonitoring(session, settings)
         }
     }
 

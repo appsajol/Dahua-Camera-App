@@ -234,6 +234,8 @@ class DahuaMotionPollingService : Service() {
                         val statusText = when {
                             !detectHuman && !detectVehicle && !detectAnimal && !detectGeneralMotion ->
                                 "All detection filters disabled"
+                            smartResult.usedGeneralFallback ->
+                                "Active (Motion fallback — SMD CGI unsupported) • ${config.host}"
                             !smartResult.anyEndpointSucceeded && !detectGeneralMotion ->
                                 "SMD AI CGI unsupported by DVR — enable General Motion in Alert Rules if needed"
                             else -> {
@@ -423,7 +425,7 @@ class DahuaMotionPollingService : Service() {
 
     companion object {
         private const val FOREGROUND_CHANNEL_ID = "camdeck_motion_monitor"
-        private const val ALERT_CHANNEL_ID = "camdeck_motion_alerts"
+        private const val ALERT_CHANNEL_ID = "camdeck_motion_alerts_v2"
         private const val FOREGROUND_NOTIFICATION_ID = 4102
         private const val ALERT_NOTIFICATION_ID = 4103
         private const val DEFAULT_POLL_INTERVAL_MS = 3000L
@@ -465,14 +467,20 @@ class DahuaMotionPollingService : Service() {
                     )
                 }
                 if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+                    val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                    val soundAttrs = android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
                     manager.createNotificationChannel(
                         NotificationChannel(
                             ALERT_CHANNEL_ID,
                             "Motion Detection Push Alerts",
                             NotificationManager.IMPORTANCE_HIGH
                         ).apply {
-                            description = "Push notifications when DVR cameras detect motion"
+                            description = "Push notifications & alert chime when DVR cameras detect motion"
                             enableVibration(true)
+                            setSound(soundUri, soundAttrs)
                         }
                     )
                 }
@@ -509,6 +517,8 @@ class DahuaMotionPollingService : Service() {
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setContentIntent(pendingIntent)

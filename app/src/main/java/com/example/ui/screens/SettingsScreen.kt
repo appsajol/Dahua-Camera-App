@@ -65,12 +65,9 @@ import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.CameraChannel
 import com.example.data.CameraLightMode
-import com.example.ui.CredentialSaveStatus
-import com.example.ui.LoginFormState
 import com.example.ui.audio.SystemVolumeState
 import com.example.ui.components.CameraLightSettingsCard
 import com.example.ui.components.DeepVolumePanel
-import com.example.ui.components.DvrCredentialsSettingsCard
 import com.example.ui.components.EmergencyWhistleSettingsCard
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
@@ -85,18 +82,14 @@ import com.example.ui.theme.TvTextSecondary
 
 @Composable
 fun SettingsScreen(
-    formState: LoginFormState,
-    credentialSaveStatus: CredentialSaveStatus?,
     settings: AppSettings,
     activeChannels: List<CameraChannel> = emptyList(),
+    fallbackChannelCount: Int = 4,
     systemVolume: SystemVolumeState,
     isMotionMonitoringActive: Boolean,
     motionStatusMessage: String?,
     isWhistlePlaying: Boolean = false,
     lightCommandChannels: Set<Int> = emptySet(),
-    onSaveCredentials: (host: String, port: String, username: String, password: String) -> Unit,
-    onClearCredentials: () -> Unit,
-    onDismissCredentialStatus: () -> Unit,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
     onSetAutoStartPolling: (Boolean) -> Unit,
@@ -174,7 +167,7 @@ fun SettingsScreen(
                         color = TvTextPrimary
                     )
                     Text(
-                        text = "Encrypted DVR credentials (DataStore), motion alerts, and deep volume calibration",
+                        text = "Motion alerts, emergency whistle schedules, camera light modes, and audio calibration",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvTextSecondary
                     )
@@ -220,34 +213,6 @@ fun SettingsScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        DvrCredentialsSettingsCard(
-                            initialHost = formState.host,
-                            initialPort = formState.devicePort,
-                            initialUsername = formState.username,
-                            initialPassword = formState.password,
-                            saveStatus = credentialSaveStatus,
-                            onSaveCredentials = onSaveCredentials,
-                            onClearCredentials = onClearCredentials,
-                            onDismissStatus = onDismissCredentialStatus
-                        )
-
-                        CameraLightSettingsCard(
-                            settings = settings,
-                            activeChannels = activeChannels,
-                            fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
-                            busyChannels = lightCommandChannels,
-                            onSetCameraLightMode = onSetCameraLightMode,
-                            onSetAllCamerasLightMode = onSetAllCamerasLightMode
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(0.52f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
                         NotificationsSettingsCard(
                             settings = settings,
                             isMotionMonitoringActive = isMotionMonitoringActive,
@@ -274,18 +239,6 @@ fun SettingsScreen(
                             }
                         )
 
-                        EmergencyWhistleSettingsCard(
-                            settings = settings,
-                            activeChannels = activeChannels,
-                            fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
-                            isWhistlePlaying = isWhistlePlaying,
-                            onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
-                            onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
-                            onSetCameraWhistleWindow = onSetCameraWhistleWindow,
-                            onApplyWindowToAll = onApplyWhistleWindowToAll,
-                            onToggleTestWhistle = onToggleTestWhistle
-                        )
-
                         DeepVolumePanel(
                             streamLabel = "Master Stream Audio Gain & Mic Boost",
                             streamVolume = settings.masterVolume,
@@ -301,6 +254,35 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.52f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        EmergencyWhistleSettingsCard(
+                            settings = settings,
+                            activeChannels = activeChannels,
+                            fallbackChannelCount = fallbackChannelCount,
+                            isWhistlePlaying = isWhistlePlaying,
+                            onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
+                            onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
+                            onSetCameraWhistleWindow = onSetCameraWhistleWindow,
+                            onApplyWindowToAll = onApplyWhistleWindowToAll,
+                            onToggleTestWhistle = onToggleTestWhistle
+                        )
+
+                        CameraLightSettingsCard(
+                            settings = settings,
+                            activeChannels = activeChannels,
+                            fallbackChannelCount = fallbackChannelCount,
+                            busyChannels = lightCommandChannels,
+                            onSetCameraLightMode = onSetCameraLightMode,
+                            onSetAllCamerasLightMode = onSetAllCamerasLightMode
+                        )
+                    }
                 }
             } else {
                 // Single-column scrollable layout for phones and narrow windows
@@ -312,17 +294,6 @@ fun SettingsScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    DvrCredentialsSettingsCard(
-                        initialHost = formState.host,
-                        initialPort = formState.devicePort,
-                        initialUsername = formState.username,
-                        initialPassword = formState.password,
-                        saveStatus = credentialSaveStatus,
-                        onSaveCredentials = onSaveCredentials,
-                        onClearCredentials = onClearCredentials,
-                        onDismissStatus = onDismissCredentialStatus
-                    )
-
                     NotificationsSettingsCard(
                         settings = settings,
                         isMotionMonitoringActive = isMotionMonitoringActive,
@@ -352,7 +323,7 @@ fun SettingsScreen(
                     EmergencyWhistleSettingsCard(
                         settings = settings,
                         activeChannels = activeChannels,
-                        fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
+                        fallbackChannelCount = fallbackChannelCount,
                         isWhistlePlaying = isWhistlePlaying,
                         onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
                         onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
@@ -364,7 +335,7 @@ fun SettingsScreen(
                     CameraLightSettingsCard(
                         settings = settings,
                         activeChannels = activeChannels,
-                        fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
+                        fallbackChannelCount = fallbackChannelCount,
                         busyChannels = lightCommandChannels,
                         onSetCameraLightMode = onSetCameraLightMode,
                         onSetAllCamerasLightMode = onSetAllCamerasLightMode

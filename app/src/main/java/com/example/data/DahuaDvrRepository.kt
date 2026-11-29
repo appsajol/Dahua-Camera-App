@@ -246,7 +246,8 @@ class DahuaDvrRepository {
 
     data class SmartMotionPollResult(
         val channelCategories: Map<Int, MotionDetectionCategory>,
-        val anyEndpointSucceeded: Boolean
+        val anyEndpointSucceeded: Boolean,
+        val usedGeneralFallback: Boolean = false
     )
 
     suspend fun pollSmartMotionEvents(
@@ -329,10 +330,29 @@ class DahuaDvrRepository {
             }
 
             if (!anySuccess) {
+                // Automatic fallback to VideoMotion / All when DVR rejects SMD CGI endpoints
+                // so motion notifications & alarms never silently stop on non-SMD DVRs.
+                if (!detectGeneralMotion) {
+                    val fallbackResult = pollActiveMotionChannels(client, config)
+                    fallbackResult.exceptionOrNull()?.let { err ->
+                        if (err is SecurityException) {
+                            return@coroutineScope Result.failure(err)
+                        }
+                    }
+                    fallbackResult.onSuccess { channels ->
+                        channels.forEach { ch -> channelMap[ch] = MotionDetectionCategory.GENERAL }
+                        return@coroutineScope Result.success(
+                            SmartMotionPollResult(
+                                channelCategories = channelMap,
+                                anyEndpointSucceeded = true,
+                                usedGeneralFallback = true
+                            )
+                        )
+                    }
+                }
                 val allExceptions = results.mapNotNull { it.second.exceptionOrNull() }
                 val firstHttpError = allExceptions.firstOrNull { it is IllegalStateException }
                 if (firstHttpError != null) {
-                    // DVR is reachable via HTTP, just rejected the SMD event codes
                     return@coroutineScope Result.success(SmartMotionPollResult(emptyMap(), false))
                 }
                 return@coroutineScope Result.failure(
@@ -376,7 +396,14 @@ class DahuaDvrRepository {
                     }
                     resp.isSuccessful -> {
                         val body = resp.body?.string().orEmpty()
-                        Result.success(parseMotionChannelIndexes(body))
+                        val trimmed = body.trim()
+                        if (trimmed.startsWith("Error", ignoreCase = true) ||
+                            trimmed.contains("Bad Request", ignoreCase = true)
+                        ) {
+                            Result.failure(IllegalStateException("Motion poll unsupported: $trimmed"))
+                        } else {
+                            Result.success(parseMotionChannelIndexes(body))
+                        }
                     }
                     else -> {
                         Result.failure(IllegalStateException("Motion poll returned HTTP ${resp.code}"))
@@ -492,7 +519,10 @@ class DahuaDvrRepository {
         fun parseMotionChannelIndexes(raw: String): Set<Int> {
             val channels = sortedSetOf<Int>()
             val indexLineRegex = Regex("""channels\[\d+]\s*=\s*(\d+)""")
-            val eventLineRegex = Regex("""Code\s*=\s*VideoMotion\s*;\s*action\s*=\s*Start\s*;\s*index\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+            val eventLineRegex = Regex(
+                """Code\s*=\s*(?:VideoMotion|SmartMotionHuman|SmartMotionVehicle|SmartMotionAnimal|AnimalDetection|CrossLineDetection|CrossRegionDetection|HumanTrait|All)\s*;\s*action\s*=\s*Start\s*;\s*index\s*=\s*(\d+)""",
+                RegexOption.IGNORE_CASE
+            )
 
             raw.lineSequence().forEach { line ->
                 val trimmed = line.trim()

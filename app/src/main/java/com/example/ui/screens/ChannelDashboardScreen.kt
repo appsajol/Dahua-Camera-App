@@ -366,7 +366,8 @@ fun ChannelDashboardScreen(
                         DashboardBottomBar(
                             selectedTab = dashboardTab,
                             hasUnreadAlerts = recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty(),
-                            onSelectTab = onSelectDashboardTab
+                            onSelectTab = onSelectDashboardTab,
+                            onAddDevice = onAddDevice
                         )
                     }
                 }
@@ -494,13 +495,25 @@ fun ChannelDashboardScreen(
                         Spacer(modifier = Modifier.weight(1f))
                         NavigationRailItem(
                             selected = false,
+                            onClick = onAddDevice,
+                            icon = { Icon(Icons.Outlined.AddCircleOutline, contentDescription = "Add Device") },
+                            label = { Text("Add Device") },
+                            colors = NavigationRailItemDefaults.colors(
+                                unselectedIconColor = TvPrimary,
+                                unselectedTextColor = TvTextPrimary
+                            ),
+                            modifier = Modifier.testTag("rail_add_device_button")
+                        )
+                        NavigationRailItem(
+                            selected = false,
                             onClick = onOpenSettings,
                             icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
                             label = { Text("Settings") },
                             colors = NavigationRailItemDefaults.colors(
                                 unselectedIconColor = TvTextSecondary,
                                 unselectedTextColor = TvTextSecondary
-                            )
+                            ),
+                            modifier = Modifier.testTag("rail_settings_button")
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                     }
@@ -577,7 +590,8 @@ fun ChannelDashboardScreen(
 private fun DashboardBottomBar(
     selectedTab: DashboardTab,
     hasUnreadAlerts: Boolean,
-    onSelectTab: (DashboardTab) -> Unit
+    onSelectTab: (DashboardTab) -> Unit,
+    onAddDevice: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -635,6 +649,31 @@ private fun DashboardBottomBar(
                     modifier = Modifier.testTag("bottom_tab_${tab.name.lowercase()}")
                 )
             }
+
+            NavigationBarItem(
+                selected = false,
+                onClick = onAddDevice,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.AddCircleOutline,
+                        contentDescription = "Add Device",
+                        modifier = Modifier.size(24.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = "Add Device",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                },
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = Color.Transparent,
+                    unselectedIconColor = TvPrimary,
+                    unselectedTextColor = TvTextPrimary
+                ),
+                modifier = Modifier.testTag("bottom_add_device_button")
+            )
         }
     }
 }

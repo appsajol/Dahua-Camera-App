@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,6 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -119,6 +123,19 @@ fun CamDeckTvApp(
     val cameraLightOnChannels by viewModel.cameraLightOnChannels.collectAsStateWithLifecycle()
     val lightCommandChannels by viewModel.lightCommandChannels.collectAsStateWithLifecycle()
     val isWhistlePlaying by viewModel.isWhistlePlaying.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.ensureMotionMonitoringActiveIfAutoEnabled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(latestMotionAlert) {
         if (latestMotionAlert != null) {
@@ -318,18 +335,14 @@ fun CamDeckTvApp(
 
             composable<SettingsRoute> {
                 SettingsScreen(
-                    formState = formState,
-                    credentialSaveStatus = credentialSaveStatus,
                     settings = appSettings,
                     activeChannels = activeSession?.channels.orEmpty(),
+                    fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
                     systemVolume = systemVolume,
                     isMotionMonitoringActive = isMotionMonitoring,
                     motionStatusMessage = motionStatusMessage,
                     isWhistlePlaying = isWhistlePlaying,
                     lightCommandChannels = lightCommandChannels,
-                    onSaveCredentials = viewModel::saveCredentialsFromSettings,
-                    onClearCredentials = viewModel::clearSavedCredentials,
-                    onDismissCredentialStatus = viewModel::clearCredentialSaveStatus,
                     onSetPushNotifications = viewModel::setPushNotificationsEnabled,
                     onSetToastAlerts = viewModel::setToastAlertsEnabled,
                     onSetDetectHuman = viewModel::setDetectHuman,
@@ -353,7 +366,6 @@ fun CamDeckTvApp(
                     onStepSystemVolume = viewModel::stepSystemVolume,
                     onToggleSystemMute = viewModel::toggleSystemMute,
                     onBack = {
-                        viewModel.clearCredentialSaveStatus()
                         navController.popBackStack()
                     }
                 )

@@ -41,12 +41,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiFind
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -159,6 +162,10 @@ fun DvrLoginScreen(
 ) {
     val addressFocusRequester = remember { FocusRequester() }
     var showSavedDevicesSheet by remember { mutableStateOf(false) }
+    var pendingProfileAuth by remember { mutableStateOf<Pair<DvrConnectionConfig, Boolean>?>(null) } // Boolean: true = delete, false = edit
+    var verifyPasswordInput by remember { mutableStateOf("") }
+    var verifyPasswordVisible by remember { mutableStateOf(false) }
+    var verifyPasswordError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose { onStopLanScan() }
@@ -171,8 +178,8 @@ fun DvrLoginScreen(
     ) {
         val isCompactMobile = maxWidth < 680.dp
 
-        LaunchedEffect(isCompactMobile) {
-            if (!isCompactMobile) {
+        LaunchedEffect(isCompactMobile, savedProfiles.isEmpty()) {
+            if (!isCompactMobile && savedProfiles.isEmpty()) {
                 runCatching { addressFocusRequester.requestFocus() }
             }
         }
@@ -277,10 +284,17 @@ fun DvrLoginScreen(
                                         profile = profile,
                                         onConnect = { onConnectWithProfile(profile) },
                                         onEdit = {
-                                            onSelectProfile(profile)
-                                            showSavedDevicesSheet = false
+                                            verifyPasswordInput = ""
+                                            verifyPasswordVisible = false
+                                            verifyPasswordError = null
+                                            pendingProfileAuth = profile to false
                                         },
-                                        onDelete = { onDeleteProfile(profile.id) }
+                                        onDelete = {
+                                            verifyPasswordInput = ""
+                                            verifyPasswordVisible = false
+                                            verifyPasswordError = null
+                                            pendingProfileAuth = profile to true
+                                        }
                                     )
                                 }
                             }
@@ -440,8 +454,18 @@ fun DvrLoginScreen(
                                 SavedDvrProfileCard(
                                     profile = profile,
                                     onConnect = { onConnectWithProfile(profile) },
-                                    onEdit = { onSelectProfile(profile) },
-                                    onDelete = { onDeleteProfile(profile.id) }
+                                    onEdit = {
+                                        verifyPasswordInput = ""
+                                        verifyPasswordVisible = false
+                                        verifyPasswordError = null
+                                        pendingProfileAuth = profile to false
+                                    },
+                                    onDelete = {
+                                        verifyPasswordInput = ""
+                                        verifyPasswordVisible = false
+                                        verifyPasswordError = null
+                                        pendingProfileAuth = profile to true
+                                    }
                                 )
                             }
                         }
@@ -527,6 +551,136 @@ fun DvrLoginScreen(
                     )
                 }
             }
+        }
+
+        val currentAuth = pendingProfileAuth
+        if (currentAuth != null) {
+            val (targetProfile, isDeleteAction) = currentAuth
+            val handleVerify: () -> Unit = {
+                if (com.example.ui.components.verifyDvrCredentialPassword(verifyPasswordInput, targetProfile.password)) {
+                    pendingProfileAuth = null
+                    verifyPasswordInput = ""
+                    verifyPasswordError = null
+                    if (isDeleteAction) {
+                        onDeleteProfile(targetProfile.id)
+                    } else {
+                        onSelectProfile(targetProfile)
+                        showSavedDevicesSheet = false
+                    }
+                } else {
+                    verifyPasswordError = "Incorrect DVR password. Please try again."
+                }
+            }
+
+            AlertDialog(
+                onDismissRequest = {
+                    pendingProfileAuth = null
+                    verifyPasswordInput = ""
+                    verifyPasswordError = null
+                },
+                containerColor = TvSurface,
+                titleContentColor = TvTextPrimary,
+                textContentColor = TvTextSecondary,
+                icon = {
+                    Icon(
+                        imageVector = if (isDeleteAction) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = if (isDeleteAction) TvErrorCrimson else TvPrimary
+                    )
+                },
+                title = {
+                    Text(
+                        text = if (isDeleteAction) {
+                            "Verify DVR Password to Delete"
+                        } else {
+                            "Verify DVR Password to Edit"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (targetProfile.password.isEmpty()) {
+                                if (isDeleteAction) {
+                                    "Confirm deletion of ${targetProfile.displayTitle}?"
+                                } else {
+                                    "Confirm unlocking ${targetProfile.displayTitle} for editing?"
+                                }
+                            } else if (isDeleteAction) {
+                                "Enter the DVR password for ${targetProfile.displayTitle} to remove it permanently."
+                            } else {
+                                "Enter the DVR password for ${targetProfile.displayTitle} to load and edit its settings."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvTextSecondary
+                        )
+
+                        if (targetProfile.password.isNotEmpty()) {
+                            AddDeviceTextRow(
+                                label = "Password",
+                                value = verifyPasswordInput,
+                                onValueChange = {
+                                    verifyPasswordInput = it
+                                    verifyPasswordError = null
+                                },
+                                placeholder = "Enter DVR password",
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
+                                onImeDone = handleVerify,
+                                visualTransformation = if (verifyPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingContent = {
+                                    IconButton(
+                                        onClick = { verifyPasswordVisible = !verifyPasswordVisible },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (verifyPasswordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                            contentDescription = if (verifyPasswordVisible) "Hide password" else "Show password",
+                                            tint = TvTextSecondary
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(TvSurfaceElevated)
+                                    .testTag("saved_profile_verify_password_input")
+                            )
+                        }
+
+                        if (verifyPasswordError != null) {
+                            Text(
+                                text = verifyPasswordError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TvErrorCrimson
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TvActionChip(
+                        label = if (isDeleteAction) "Verify & Delete" else "Unlock & Edit",
+                        icon = if (isDeleteAction) Icons.Rounded.DeleteOutline else Icons.Rounded.Edit,
+                        selected = !isDeleteAction,
+                        highlightAmber = isDeleteAction,
+                        onClick = handleVerify,
+                        modifier = Modifier.testTag("saved_profile_verify_confirm_button")
+                    )
+                },
+                dismissButton = {
+                    TvActionChip(
+                        label = "Cancel",
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        onClick = {
+                            pendingProfileAuth = null
+                            verifyPasswordInput = ""
+                            verifyPasswordError = null
+                        },
+                        modifier = Modifier.testTag("saved_profile_verify_cancel_button")
+                    )
+                }
+            )
         }
     }
 }
@@ -1349,6 +1503,32 @@ private fun SavedDvrProfileCard(
         }
 
         Surface(
+            onClick = onEdit,
+            modifier = Modifier.minimumInteractiveComponentSize(),
+            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = TvSurfaceElevated,
+                contentColor = TvTextSecondary,
+                focusedContainerColor = TvPrimary,
+                focusedContentColor = Color(0xFF041B29)
+            ),
+            border = ClickableSurfaceDefaults.border(
+                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(12.dp))
+            )
+        ) {
+            Box(
+                modifier = Modifier.padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Edit saved DVR ${profile.displayTitle}",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Surface(
             onClick = onDelete,
             modifier = Modifier.minimumInteractiveComponentSize(),
             shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
@@ -1369,7 +1549,7 @@ private fun SavedDvrProfileCard(
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Delete saved DVR ${profile.displayTitle}",
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

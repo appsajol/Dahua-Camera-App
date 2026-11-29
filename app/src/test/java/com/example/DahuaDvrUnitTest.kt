@@ -81,8 +81,11 @@ class DahuaDvrUnitTest {
         val attachEventRaw = """
             Code=VideoMotion;action=Start;index=2
             Code=VideoMotion;action=Stop;index=1
+            Code=SmartMotionHuman;action=Start;index=0
+            Code=SmartMotionVehicle;action=Stop;index=4
+            Code=CrossLineDetection;action=Start;index=5
         """.trimIndent()
-        assertEquals(setOf(3), DahuaDvrRepository.parseMotionChannelIndexes(attachEventRaw))
+        assertEquals(setOf(1, 3, 6), DahuaDvrRepository.parseMotionChannelIndexes(attachEventRaw))
 
         assertEquals(emptySet<Int>(), DahuaDvrRepository.parseMotionChannelIndexes("Error"))
     }
@@ -295,7 +298,8 @@ class DahuaDvrUnitTest {
         org.junit.Assert.assertTrue(settings.shouldTriggerWhistle(1, 12 * 60))
         org.junit.Assert.assertFalse(settings.shouldTriggerWhistle(1, 23 * 60))
         org.junit.Assert.assertFalse(settings.shouldTriggerWhistle(2, 23 * 60))
-        org.junit.Assert.assertTrue(settings.shouldTriggerWhistle(3, 23 * 60)) // Default 10PM-6AM
+        org.junit.Assert.assertTrue(settings.shouldTriggerWhistle(3, 14 * 60)) // Default 24h always active
+        org.junit.Assert.assertTrue(settings.shouldTriggerWhistle(3, 23 * 60))
     }
 
     @Test
