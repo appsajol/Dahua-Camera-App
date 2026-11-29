@@ -23,6 +23,7 @@ import com.example.data.LanScanState
 import com.example.data.LocalNetworkScanner
 import com.example.data.MotionAlertEvent
 import com.example.data.MotionDetectionCategory
+import com.example.data.MotionSensitivity
 import com.example.data.PtzCommand
 import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
@@ -30,8 +31,6 @@ import com.example.data.VideoScaleMode
 import com.example.service.DahuaMotionPollingService
 import com.example.service.MotionMonitorBus
 import com.example.ui.audio.EmergencyWhistlePlayer
-import com.example.ui.audio.SystemVolumeController
-import com.example.ui.audio.SystemVolumeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -44,7 +43,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 data class LoginFormState(
     val id: String = java.util.UUID.randomUUID().toString(),
@@ -71,7 +69,6 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = DahuaDvrRepository()
     private val preferencesStore = DvrPreferencesStore(application.applicationContext)
-    private val systemVolumeController = SystemVolumeController(application.applicationContext)
 
     private val _formState = MutableStateFlow(LoginFormState())
     val formState: StateFlow<LoginFormState> = _formState.asStateFlow()
@@ -81,8 +78,6 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
 
     val appSettings: StateFlow<AppSettings> = preferencesStore.appSettings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
-
-    val systemVolumeState: StateFlow<SystemVolumeState> = systemVolumeController.volumeState
 
     private val _activeSession = MutableStateFlow<DvrSession?>(null)
     val activeSession: StateFlow<DvrSession?> = _activeSession.asStateFlow()
@@ -175,7 +170,6 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         lanScanJob?.cancel()
-        systemVolumeController.release()
         super.onCleared()
     }
 
@@ -419,6 +413,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             toastAlertsEnabled = settings.toastAlertsEnabled,
             pollIntervalSeconds = settings.pollIntervalSeconds,
             alertCooldownSeconds = settings.alertCooldownSeconds,
+            motionSensitivity = settings.motionSensitivity,
             filterBriefGeneralMotion = settings.filterBriefGeneralMotion,
             detectHuman = settings.detectHuman,
             detectVehicle = settings.detectVehicle,
@@ -622,6 +617,26 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMotionSensitivity(sensitivity: MotionSensitivity) {
+        val session = _activeSession.value
+        val appContext = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            val briefFilter = sensitivity != MotionSensitivity.HIGH
+            var updatedSettings = appSettings.value
+            preferencesStore.updateAppSettings { current ->
+                updatedSettings = current.copy(
+                    motionSensitivity = sensitivity,
+                    filterBriefGeneralMotion = briefFilter
+                )
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+            if (session != null && session.httpApiAvailable && session.config.host.isNotBlank()) {
+                repository.applyMotionSensitivityToDvr(session, sensitivity, appContext)
+            }
+        }
+    }
+
     fun setFilterBriefGeneralMotion(enabled: Boolean) {
         viewModelScope.launch {
             preferencesStore.updateAppSettings { it.copy(filterBriefGeneralMotion = enabled) }
@@ -799,6 +814,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             toastAlertsEnabled = settings.toastAlertsEnabled,
             pollIntervalSeconds = settings.pollIntervalSeconds,
             alertCooldownSeconds = settings.alertCooldownSeconds,
+            motionSensitivity = settings.motionSensitivity,
             filterBriefGeneralMotion = settings.filterBriefGeneralMotion,
             detectHuman = settings.detectHuman,
             detectVehicle = settings.detectVehicle,
@@ -817,52 +833,7 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Deep Volume Controls ---
-
-    fun setMasterVolume(volume: Float) {
-        val clamped = (volume.coerceIn(0f, 2f) * 20f).roundToInt() / 20f
-        viewModelScope.launch {
-            preferencesStore.updateAppSettings {
-                it.copy(
-                    masterVolume = clamped,
-                    isMuted = if (clamped > 0f) false else it.isMuted
-                )
-            }
-        }
-    }
-
-    fun setChannelVolume(channelNumber: Int, volume: Float) {
-        val clamped = (volume.coerceIn(0f, 2f) * 20f).roundToInt() / 20f
-        viewModelScope.launch {
-            preferencesStore.updateAppSettings { current ->
-                current.copy(
-                    isMuted = if (clamped > 0f) false else current.isMuted,
-                    perChannelVolume = current.perChannelVolume + (channelNumber to clamped)
-                )
-            }
-        }
-    }
-
-    fun stepChannelVolume(channelNumber: Int?, delta: Float) {
-        val currentVol = appSettings.value.effectiveVolumeFor(channelNumber)
-        val next = (currentVol + delta).coerceIn(0f, 2f)
-        if (channelNumber != null) {
-            setChannelVolume(channelNumber, next)
-        } else {
-            setMasterVolume(next)
-        }
-    }
-
-    fun resetChannelVolume(channelNumber: Int) {
-        viewModelScope.launch {
-            preferencesStore.updateAppSettings { current ->
-                current.copy(
-                    isMuted = false,
-                    perChannelVolume = current.perChannelVolume - channelNumber
-                )
-            }
-        }
-    }
+    // --- Audio Mute Control ---
 
     fun toggleMute() {
         viewModelScope.launch {
@@ -874,22 +845,6 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         _quadAudioChannel.update { current ->
             if (current == channelNumber) null else channelNumber
         }
-    }
-
-    fun setSystemVolumeFraction(fraction: Float) {
-        systemVolumeController.setVolumeFraction(fraction)
-    }
-
-    fun stepSystemVolume(up: Boolean) {
-        if (up) systemVolumeController.stepUp() else systemVolumeController.stepDown()
-    }
-
-    fun toggleSystemMute() {
-        systemVolumeController.toggleMute()
-    }
-
-    fun refreshSystemVolume() {
-        systemVolumeController.refresh()
     }
 
     // --- Dashboard & Stream Controls ---

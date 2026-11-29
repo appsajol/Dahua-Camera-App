@@ -337,13 +337,55 @@ class DahuaDvrUnitTest {
         )
         org.junit.Assert.assertTrue(offUrls.any { it.contains("Mode=Off") && it.contains("MiddleLight[0].Light=0") })
 
+        val irDynamicUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.IR_NIGHT_VISION
+        )
+        org.junit.Assert.assertTrue(irDynamicUrls.any { it.contains("LightType=Infrared") && it.contains("Mode=Manual") })
+
         val irStaticUrls = com.example.data.DahuaLightController.buildStaticLightUrls(
             baseUrl = baseUrl,
             channel = 1,
             mode = com.example.data.CameraLightMode.IR_NIGHT_VISION
         )
         org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("VideoInDayNight[0][0].Mode=BlackWhite") })
-        org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("LightType=Infrared") })
+        org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("LightType=Infrared") && it.contains("Mode=Manual") })
+
+        val whiteAutoUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.WHITE_LED_AUTO
+        )
+        org.junit.Assert.assertTrue(whiteAutoUrls.any { it.contains("LightType=WhiteLight") && it.contains("Mode=Auto") })
+
+        val irAutoUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.IR_AUTO
+        )
+        org.junit.Assert.assertTrue(irAutoUrls.any { it.contains("LightType=Infrared") && it.contains("Mode=Auto") })
+
+        val irDisableUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.IR_DISABLE
+        )
+        org.junit.Assert.assertTrue(
+            irDisableUrls.any {
+                it.contains("LightType=Infrared") &&
+                    it.contains("Mode=Off") &&
+                    it.contains("MiddleLight[0].Light=0")
+            }
+        )
 
         val intelligentUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
             baseUrl = baseUrl,
@@ -384,6 +426,7 @@ class DahuaDvrUnitTest {
         val defaults = com.example.data.AppSettings()
         org.junit.Assert.assertFalse(defaults.detectGeneralMotion)
         org.junit.Assert.assertTrue(defaults.filterBriefGeneralMotion)
+        assertEquals(com.example.data.MotionSensitivity.MEDIUM, defaults.motionSensitivity)
         assertEquals(60, defaults.alertCooldownSeconds)
         assertEquals(5, defaults.pollIntervalSeconds)
         org.junit.Assert.assertFalse(defaults.isChannelMotionMuted(1))
@@ -392,5 +435,88 @@ class DahuaDvrUnitTest {
         org.junit.Assert.assertFalse(mutedCh2.isChannelMotionMuted(1))
         org.junit.Assert.assertTrue(mutedCh2.isChannelMotionMuted(2))
         org.junit.Assert.assertTrue(mutedCh2.isChannelMotionMuted(4))
+    }
+
+    @Test
+    fun `MotionSensitivity maps slider steps, poll confirmation thresholds, and Dahua CGI MotionDetect configs`() {
+        assertEquals(
+            com.example.data.MotionSensitivity.LOW,
+            com.example.data.MotionSensitivity.fromSliderValue(0f)
+        )
+        assertEquals(
+            com.example.data.MotionSensitivity.MEDIUM,
+            com.example.data.MotionSensitivity.fromSliderValue(1f)
+        )
+        assertEquals(
+            com.example.data.MotionSensitivity.HIGH,
+            com.example.data.MotionSensitivity.fromSliderValue(2f)
+        )
+        assertEquals(
+            com.example.data.MotionSensitivity.LOW,
+            com.example.data.MotionSensitivity.fromSliderValue(-1f)
+        )
+        assertEquals(
+            com.example.data.MotionSensitivity.HIGH,
+            com.example.data.MotionSensitivity.fromSliderValue(5f)
+        )
+
+        // Strict filtering on LOW: 3 polls for general motion, 2 for animal, 1 for human/vehicle
+        assertEquals(
+            3,
+            com.example.data.MotionSensitivity.LOW.requiredPollsFor(
+                com.example.data.MotionDetectionCategory.GENERAL,
+                filterBriefGeneralMotion = true
+            )
+        )
+        assertEquals(
+            2,
+            com.example.data.MotionSensitivity.LOW.requiredPollsFor(
+                com.example.data.MotionDetectionCategory.ANIMAL,
+                filterBriefGeneralMotion = true
+            )
+        )
+        assertEquals(
+            1,
+            com.example.data.MotionSensitivity.LOW.requiredPollsFor(
+                com.example.data.MotionDetectionCategory.HUMAN,
+                filterBriefGeneralMotion = true
+            )
+        )
+        assertEquals(
+            2,
+            com.example.data.MotionSensitivity.MEDIUM.requiredPollsFor(
+                com.example.data.MotionDetectionCategory.GENERAL,
+                filterBriefGeneralMotion = true
+            )
+        )
+        assertEquals(
+            1,
+            com.example.data.MotionSensitivity.HIGH.requiredPollsFor(
+                com.example.data.MotionDetectionCategory.GENERAL,
+                filterBriefGeneralMotion = false
+            )
+        )
+
+        val rawMotionDetect = """
+            table.MotionDetect[0].Enable=true
+            table.MotionDetect[0].Level=5
+            table.MotionDetect[0].MotionDetectWindow[0].Sensitive=5
+            table.MotionDetect[0].MotionDetectWindow[0].Threshold=10
+            table.MotionDetect[1].Sensitivity=5
+        """.trimIndent()
+
+        val lowUrls = DahuaDvrRepository.buildMotionSensitivityUrls(
+            baseUrl = "http://192.168.1.108:80",
+            rawMotionDetectConfig = rawMotionDetect,
+            sensitivity = com.example.data.MotionSensitivity.LOW
+        )
+        org.junit.Assert.assertTrue(
+            lowUrls.any {
+                it.contains("MotionDetect[0].Level=2") &&
+                    it.contains("MotionDetect[0].MotionDetectWindow[0].Sensitive=2") &&
+                    it.contains("MotionDetect[0].MotionDetectWindow[0].Threshold=35") &&
+                    it.contains("MotionDetect[1].Sensitivity=2")
+            }
+        )
     }
 }

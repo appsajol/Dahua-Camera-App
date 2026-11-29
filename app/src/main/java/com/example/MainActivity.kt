@@ -100,7 +100,6 @@ fun CamDeckTvApp(
     val formState by viewModel.formState.collectAsStateWithLifecycle()
     val savedProfiles by viewModel.savedProfiles.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
-    val systemVolume by viewModel.systemVolumeState.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val lanScanState by viewModel.lanScanState.collectAsStateWithLifecycle()
@@ -200,7 +199,6 @@ fun CamDeckTvApp(
                         }
                     },
                     onOpenSettings = {
-                        viewModel.refreshSystemVolume()
                         navController.navigate(SettingsRoute) {
                             launchSingleTop = true
                         }
@@ -234,7 +232,6 @@ fun CamDeckTvApp(
                     quadPageIndex = quadPageIndex,
                     quadAudioChannel = quadAudioChannel,
                     appSettings = appSettings,
-                    systemVolume = systemVolume,
                     snapshotRefreshTick = snapshotRefreshTick,
                     snapshotImageLoader = imageLoader,
                     isMotionMonitoring = isMotionMonitoring,
@@ -253,9 +250,7 @@ fun CamDeckTvApp(
                     onSetDetectAnimal = viewModel::setDetectAnimal,
                     onSetDetectVehicle = viewModel::setDetectVehicle,
                     onSetDetectGeneralMotion = viewModel::setDetectGeneralMotion,
-                    onSetFilterBriefGeneralMotion = viewModel::setFilterBriefGeneralMotion,
                     onCycleAlertCooldown = viewModel::cycleAlertCooldown,
-                    onStepMasterVolume = { delta -> viewModel.stepChannelVolume(null, delta) },
                     onToggleMasterMute = viewModel::toggleMute,
                     onSelectQuadAudioChannel = viewModel::setQuadAudioChannel,
                     onAddDevice = {
@@ -266,7 +261,6 @@ fun CamDeckTvApp(
                     },
                     onSwitchProfile = viewModel::switchToSavedProfile,
                     onOpenSettings = {
-                        viewModel.refreshSystemVolume()
                         navController.navigate(SettingsRoute) {
                             launchSingleTop = true
                         }
@@ -310,21 +304,14 @@ fun CamDeckTvApp(
                         videoScaleMode = videoScaleMode,
                         startFullscreen = route.startFullscreen,
                         cameraLightOnChannels = cameraLightOnChannels,
+                        lightCommandChannels = lightCommandChannels,
                         appSettings = appSettings,
-                        systemVolume = systemVolume,
-                        onSetChannelVolume = viewModel::setChannelVolume,
-                        onStepChannelVolume = viewModel::stepChannelVolume,
-                        onResetChannelVolume = viewModel::resetChannelVolume,
                         onToggleMute = viewModel::toggleMute,
-                        onSetSystemVolumeFraction = viewModel::setSystemVolumeFraction,
-                        onStepSystemVolume = viewModel::stepSystemVolume,
-                        onToggleSystemMute = viewModel::toggleSystemMute,
                         onToggleTransport = viewModel::toggleForceRtpTcpLive,
                         onCycleVideoScaleMode = viewModel::cycleVideoScaleMode,
-                        onToggleCameraLight = viewModel::toggleCameraLight,
+                        onSetCameraLightMode = viewModel::setCameraLightMode,
                         onSendPtz = viewModel::sendPtz,
                         onOpenSettings = {
-                            viewModel.refreshSystemVolume()
                             navController.navigate(SettingsRoute) {
                                 launchSingleTop = true
                             }
@@ -339,18 +326,18 @@ fun CamDeckTvApp(
                     settings = appSettings,
                     activeChannels = activeSession?.channels.orEmpty(),
                     fallbackChannelCount = formState.channelCountOverride.takeIf { it > 0 } ?: 4,
-                    systemVolume = systemVolume,
                     isMotionMonitoringActive = isMotionMonitoring,
                     motionStatusMessage = motionStatusMessage,
                     isWhistlePlaying = isWhistlePlaying,
                     lightCommandChannels = lightCommandChannels,
                     onSetPushNotifications = viewModel::setPushNotificationsEnabled,
                     onSetToastAlerts = viewModel::setToastAlertsEnabled,
+                    onToggleMute = viewModel::toggleMute,
                     onSetDetectHuman = viewModel::setDetectHuman,
                     onSetDetectAnimal = viewModel::setDetectAnimal,
                     onSetDetectVehicle = viewModel::setDetectVehicle,
                     onSetDetectGeneralMotion = viewModel::setDetectGeneralMotion,
-                    onSetFilterBriefGeneralMotion = viewModel::setFilterBriefGeneralMotion,
+                    onSetMotionSensitivity = viewModel::setMotionSensitivity,
                     onCycleAlertCooldown = viewModel::cycleAlertCooldown,
                     onToggleMutedMotionChannel = viewModel::toggleMutedMotionChannel,
                     onSetEmergencyWhistleEnabled = viewModel::setEmergencyWhistleEnabled,
@@ -360,15 +347,6 @@ fun CamDeckTvApp(
                     onToggleTestWhistle = viewModel::toggleTestEmergencyWhistle,
                     onSetCameraLightMode = viewModel::setCameraLightMode,
                     onSetAllCamerasLightMode = viewModel::setAllCamerasLightMode,
-                    onSetAutoStartPolling = viewModel::setAutoStartMotionPolling,
-                    onCyclePollInterval = viewModel::cyclePollInterval,
-                    onTestNotification = viewModel::sendTestMotionAlert,
-                    onMasterVolumeChange = viewModel::setMasterVolume,
-                    onStepMasterVolume = { delta -> viewModel.stepChannelVolume(null, delta) },
-                    onToggleMasterMute = viewModel::toggleMute,
-                    onSystemVolumeFractionChange = viewModel::setSystemVolumeFraction,
-                    onStepSystemVolume = viewModel::stepSystemVolume,
-                    onToggleSystemMute = viewModel::toggleSystemMute,
                     onBack = {
                         navController.popBackStack()
                     }

@@ -74,7 +74,6 @@ import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.DvrSession
 import com.example.data.MotionAlertEvent
-import com.example.ui.audio.SystemVolumeState
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
@@ -92,7 +91,6 @@ import com.example.ui.theme.TvWarningAmber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 @Composable
 fun EventsTabContent(
@@ -105,7 +103,6 @@ fun EventsTabContent(
     onSetDetectAnimal: (Boolean) -> Unit = {},
     onSetDetectVehicle: (Boolean) -> Unit = {},
     onSetDetectGeneralMotion: (Boolean) -> Unit = {},
-    onSetFilterBriefGeneralMotion: (Boolean) -> Unit = {},
     onCycleAlertCooldown: () -> Unit = {},
     onTestNotification: () -> Boolean,
     onClearAlerts: () -> Unit,
@@ -288,15 +285,6 @@ fun EventsTabContent(
                 )
             }
             item {
-                TvActionChip(
-                    label = if (appSettings.filterBriefGeneralMotion) "Anti-Insect: ON" else "Anti-Insect: OFF",
-                    icon = Icons.Rounded.FilterAlt,
-                    selected = appSettings.filterBriefGeneralMotion,
-                    onClick = { onSetFilterBriefGeneralMotion(!appSettings.filterBriefGeneralMotion) },
-                    modifier = Modifier.testTag("filter_anti_insect_chip")
-                )
-            }
-            item {
                 val cooldownLabel = if (appSettings.alertCooldownSeconds >= 60 && appSettings.alertCooldownSeconds % 60 == 0) {
                     "${appSettings.alertCooldownSeconds / 60}m"
                 } else {
@@ -433,10 +421,8 @@ fun EventsTabContent(
 fun MeTabContent(
     session: DvrSession?,
     appSettings: AppSettings,
-    systemVolume: SystemVolumeState,
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
-    onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onAddDevice: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -608,64 +594,14 @@ fun MeTabContent(
 
             HorizontalDivider(thickness = 0.75.dp, color = TvBorderSubtle.copy(alpha = 0.5f), modifier = Modifier.padding(start = 16.dp))
 
-            // Quick Audio & Deep Volume Control Row
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (appSettings.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = null,
-                            tint = TvPrimary
-                        )
-                        Column {
-                            Text(
-                                text = "Deep Volume & Media Audio",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TvTextPrimary
-                            )
-                            Text(
-                                text = "Stream ${if (appSettings.isMuted) "Muted" else "${(appSettings.masterVolume * 100).roundToInt()}%"} • Device ${systemVolume.percent}%",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TvTextSecondary
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TvActionChip(
-                        label = "-20%",
-                        onClick = { onStepMasterVolume(-0.20f) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TvActionChip(
-                        label = if (appSettings.isMuted) "Unmute" else "Mute",
-                        selected = appSettings.isMuted,
-                        onClick = onToggleMasterMute,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TvActionChip(
-                        label = "+20%",
-                        onClick = { onStepMasterVolume(0.20f) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+            MeToggleItem(
+                title = "Mute Camera Audio",
+                subtitle = if (appSettings.isMuted) "Stream audio muted" else "Stream audio active (use TV/phone buttons for volume)",
+                icon = if (appSettings.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                checked = appSettings.isMuted,
+                onToggle = onToggleMasterMute,
+                modifier = Modifier.testTag("me_mute_toggle")
+            )
 
             HorizontalDivider(thickness = 0.75.dp, color = TvBorderSubtle.copy(alpha = 0.5f), modifier = Modifier.padding(start = 16.dp))
 
@@ -702,7 +638,7 @@ fun MeTabContent(
                             tint = TvPrimary
                         )
                         Text(
-                            text = "Full Audio Calibration & Alert Settings",
+                            text = "Alert, Whistle & Light Settings",
                             style = MaterialTheme.typography.titleSmall
                         )
                     }

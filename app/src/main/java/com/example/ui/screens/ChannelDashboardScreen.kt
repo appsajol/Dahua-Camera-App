@@ -147,7 +147,6 @@ import com.example.data.MotionAlertEvent
 import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
 import com.example.data.VideoScaleMode
-import com.example.ui.audio.SystemVolumeState
 import com.example.ui.components.TvActionChip
 import com.example.ui.components.TvPrimaryButton
 import com.example.ui.player.RtspVideoSurface
@@ -179,7 +178,6 @@ fun ChannelDashboardScreen(
     quadPageIndex: Int,
     quadAudioChannel: Int?,
     appSettings: AppSettings,
-    systemVolume: SystemVolumeState,
     snapshotRefreshTick: Long,
     snapshotImageLoader: ImageLoader?,
     isMotionMonitoring: Boolean,
@@ -198,9 +196,7 @@ fun ChannelDashboardScreen(
     onSetDetectAnimal: (Boolean) -> Unit = {},
     onSetDetectVehicle: (Boolean) -> Unit = {},
     onSetDetectGeneralMotion: (Boolean) -> Unit = {},
-    onSetFilterBriefGeneralMotion: (Boolean) -> Unit = {},
     onCycleAlertCooldown: () -> Unit = {},
-    onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
     onAddDevice: () -> Unit,
@@ -392,7 +388,6 @@ fun ChannelDashboardScreen(
                         quadPageIndex = quadPageIndex,
                         quadAudioChannel = quadAudioChannel,
                         appSettings = appSettings,
-                        systemVolume = systemVolume,
                         snapshotRefreshTick = snapshotRefreshTick,
                         snapshotImageLoader = snapshotImageLoader,
                         isMotionMonitoring = isMotionMonitoring,
@@ -415,9 +410,7 @@ fun ChannelDashboardScreen(
                         onSetDetectAnimal = onSetDetectAnimal,
                         onSetDetectVehicle = onSetDetectVehicle,
                         onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                        onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
                         onCycleAlertCooldown = onCycleAlertCooldown,
-                        onStepMasterVolume = onStepMasterVolume,
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
                         onAddDevice = onAddDevice,
@@ -539,7 +532,6 @@ fun ChannelDashboardScreen(
                         quadPageIndex = quadPageIndex,
                         quadAudioChannel = quadAudioChannel,
                         appSettings = appSettings,
-                        systemVolume = systemVolume,
                         snapshotRefreshTick = snapshotRefreshTick,
                         snapshotImageLoader = snapshotImageLoader,
                         isMotionMonitoring = isMotionMonitoring,
@@ -562,9 +554,7 @@ fun ChannelDashboardScreen(
                         onSetDetectAnimal = onSetDetectAnimal,
                         onSetDetectVehicle = onSetDetectVehicle,
                         onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                        onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
                         onCycleAlertCooldown = onCycleAlertCooldown,
-                        onStepMasterVolume = onStepMasterVolume,
                         onToggleMasterMute = onToggleMasterMute,
                         onSelectQuadAudioChannel = onSelectQuadAudioChannel,
                         onAddDevice = onAddDevice,
@@ -692,7 +682,6 @@ private fun DashboardTabHost(
     quadPageIndex: Int,
     quadAudioChannel: Int?,
     appSettings: AppSettings,
-    systemVolume: SystemVolumeState,
     snapshotRefreshTick: Long,
     snapshotImageLoader: ImageLoader?,
     isMotionMonitoring: Boolean,
@@ -715,9 +704,7 @@ private fun DashboardTabHost(
     onSetDetectAnimal: (Boolean) -> Unit,
     onSetDetectVehicle: (Boolean) -> Unit,
     onSetDetectGeneralMotion: (Boolean) -> Unit,
-    onSetFilterBriefGeneralMotion: (Boolean) -> Unit,
     onCycleAlertCooldown: () -> Unit,
-    onStepMasterVolume: (Float) -> Unit,
     onToggleMasterMute: () -> Unit,
     onSelectQuadAudioChannel: (Int) -> Unit,
     onAddDevice: () -> Unit,
@@ -790,7 +777,6 @@ private fun DashboardTabHost(
                 onSetDetectAnimal = onSetDetectAnimal,
                 onSetDetectVehicle = onSetDetectVehicle,
                 onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
                 onCycleAlertCooldown = onCycleAlertCooldown,
                 onOpenChannel = onOpenChannel,
                 onOpenSettings = onOpenSettings
@@ -801,10 +787,8 @@ private fun DashboardTabHost(
             MeTabContent(
                 session = session,
                 appSettings = appSettings,
-                systemVolume = systemVolume,
                 onSetPushNotifications = onSetPushNotifications,
                 onSetToastAlerts = onSetToastAlerts,
-                onStepMasterVolume = onStepMasterVolume,
                 onToggleMasterMute = onToggleMasterMute,
                 onAddDevice = onAddDevice,
                 onOpenSettings = onOpenSettings,
@@ -1312,7 +1296,7 @@ private fun HomeLiveTabContent(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Settings & Deep Volume", color = TvTextPrimary) },
+                                            text = { Text("Settings", color = TvTextPrimary) },
                                             leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = TvTextSecondary) },
                                             onClick = {
                                                 showDeviceMenu = false
@@ -1499,7 +1483,7 @@ private fun HomeLiveTabContent(
                     quadSplitCount = quadSplitCount,
                     quadPageIndex = quadPageIndex,
                     quadAudioChannel = quadAudioChannel,
-                    effectiveVolumeFor = { ch -> appSettings.effectiveVolumeFor(ch) },
+                    effectiveVolumeFor = { _ -> if (appSettings.isMuted) 0f else 1f },
                     quality = globalQuality,
                     forceRtpTcp = forceRtpTcp,
                     isPortraitCompact = isPortraitCompact,
@@ -1729,7 +1713,7 @@ private fun ChannelThumbnailTile(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Audio & Alert Settings", color = TvTextPrimary) },
+                        text = { Text("Settings", color = TvTextPrimary) },
                         leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = TvTextSecondary) },
                         onClick = {
                             showChannelMenu = false

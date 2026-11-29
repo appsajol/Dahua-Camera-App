@@ -31,21 +31,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -71,13 +73,13 @@ import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.CameraChannel
 import com.example.data.CameraLightMode
-import com.example.ui.audio.SystemVolumeState
+import com.example.data.MotionSensitivity
 import com.example.ui.components.CameraLightSettingsCard
-import com.example.ui.components.DeepVolumePanel
 import com.example.ui.components.EmergencyWhistleSettingsCard
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
 import com.example.ui.theme.TvBorderSubtle
+import com.example.ui.theme.TvLiveEmerald
 import com.example.ui.theme.TvPrimary
 import com.example.ui.theme.TvPrimaryContainer
 import com.example.ui.theme.TvSurface
@@ -85,25 +87,25 @@ import com.example.ui.theme.TvSurfaceElevated
 import com.example.ui.theme.TvSurfaceVariant
 import com.example.ui.theme.TvTextPrimary
 import com.example.ui.theme.TvTextSecondary
+import com.example.ui.theme.TvWarningAmber
 
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     activeChannels: List<CameraChannel> = emptyList(),
     fallbackChannelCount: Int = 4,
-    systemVolume: SystemVolumeState,
     isMotionMonitoringActive: Boolean,
     motionStatusMessage: String?,
     isWhistlePlaying: Boolean = false,
     lightCommandChannels: Set<Int> = emptySet(),
     onSetPushNotifications: (Boolean) -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
-    onSetAutoStartPolling: (Boolean) -> Unit,
+    onToggleMute: () -> Unit,
     onSetDetectHuman: (Boolean) -> Unit = {},
     onSetDetectAnimal: (Boolean) -> Unit = {},
     onSetDetectVehicle: (Boolean) -> Unit = {},
     onSetDetectGeneralMotion: (Boolean) -> Unit = {},
-    onSetFilterBriefGeneralMotion: (Boolean) -> Unit = {},
+    onSetMotionSensitivity: (MotionSensitivity) -> Unit = {},
     onCycleAlertCooldown: () -> Unit = {},
     onToggleMutedMotionChannel: (Int) -> Unit = {},
     onSetEmergencyWhistleEnabled: (Boolean) -> Unit = {},
@@ -113,14 +115,6 @@ fun SettingsScreen(
     onToggleTestWhistle: () -> Unit = {},
     onSetCameraLightMode: (Int, CameraLightMode) -> Unit = { _, _ -> },
     onSetAllCamerasLightMode: (List<Int>, CameraLightMode) -> Unit = { _, _ -> },
-    onCyclePollInterval: () -> Unit,
-    onTestNotification: () -> Boolean = { false },
-    onMasterVolumeChange: (Float) -> Unit,
-    onStepMasterVolume: (Float) -> Unit,
-    onToggleMasterMute: () -> Unit,
-    onSystemVolumeFractionChange: (Float) -> Unit,
-    onStepSystemVolume: (Boolean) -> Unit,
-    onToggleSystemMute: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -171,12 +165,12 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "TV & Device Settings",
+                        text = "Settings",
                         style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                         color = TvTextPrimary
                     )
                     Text(
-                        text = "Motion alerts, emergency whistle schedules, camera light modes, and audio calibration",
+                        text = "Smart motion sensitivity, notifications, emergency whistle, and camera light control",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvTextSecondary
                     )
@@ -230,42 +224,14 @@ fun SettingsScreen(
                             motionStatusMessage = motionStatusMessage,
                             onTogglePush = requestPushToggle,
                             onSetToastAlerts = onSetToastAlerts,
-                            onSetAutoStartPolling = onSetAutoStartPolling,
+                            onToggleMute = onToggleMute,
                             onSetDetectHuman = onSetDetectHuman,
                             onSetDetectAnimal = onSetDetectAnimal,
                             onSetDetectVehicle = onSetDetectVehicle,
                             onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                            onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                            onSetMotionSensitivity = onSetMotionSensitivity,
                             onCycleAlertCooldown = onCycleAlertCooldown,
-                            onToggleMutedMotionChannel = onToggleMutedMotionChannel,
-                            onCyclePollInterval = onCyclePollInterval,
-                            onTestNotification = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    val posted = onTestNotification()
-                                    if (!posted && !settings.pushNotificationsEnabled) {
-                                        Toast.makeText(context, "Turn ON Push Notifications first to test", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        )
-
-                        DeepVolumePanel(
-                            streamLabel = "Master Stream Audio Gain & Mic Boost",
-                            streamVolume = settings.masterVolume,
-                            isStreamMuted = settings.isMuted,
-                            hasAudioTrack = true,
-                            systemVolume = systemVolume,
-                            onStreamVolumeChange = onMasterVolumeChange,
-                            onStepStreamVolume = onStepMasterVolume,
-                            onToggleStreamMute = onToggleMasterMute,
-                            onSystemVolumeFractionChange = onSystemVolumeFractionChange,
-                            onStepSystemVolume = onStepSystemVolume,
-                            onToggleSystemMute = onToggleSystemMute,
-                            modifier = Modifier.fillMaxWidth()
+                            onToggleMutedMotionChannel = onToggleMutedMotionChannel
                         )
                     }
 
@@ -316,27 +282,14 @@ fun SettingsScreen(
                         motionStatusMessage = motionStatusMessage,
                         onTogglePush = requestPushToggle,
                         onSetToastAlerts = onSetToastAlerts,
-                        onSetAutoStartPolling = onSetAutoStartPolling,
+                        onToggleMute = onToggleMute,
                         onSetDetectHuman = onSetDetectHuman,
                         onSetDetectAnimal = onSetDetectAnimal,
                         onSetDetectVehicle = onSetDetectVehicle,
                         onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                        onSetFilterBriefGeneralMotion = onSetFilterBriefGeneralMotion,
+                        onSetMotionSensitivity = onSetMotionSensitivity,
                         onCycleAlertCooldown = onCycleAlertCooldown,
-                        onToggleMutedMotionChannel = onToggleMutedMotionChannel,
-                        onCyclePollInterval = onCyclePollInterval,
-                        onTestNotification = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                val posted = onTestNotification()
-                                if (!posted && !settings.pushNotificationsEnabled) {
-                                    Toast.makeText(context, "Turn ON Push Notifications first to test", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                        onToggleMutedMotionChannel = onToggleMutedMotionChannel
                     )
 
                     EmergencyWhistleSettingsCard(
@@ -360,21 +313,6 @@ fun SettingsScreen(
                         onSetAllCamerasLightMode = onSetAllCamerasLightMode
                     )
 
-                    DeepVolumePanel(
-                        streamLabel = "Master Stream Audio Gain & Mic Boost",
-                        streamVolume = settings.masterVolume,
-                        isStreamMuted = settings.isMuted,
-                        hasAudioTrack = true,
-                        systemVolume = systemVolume,
-                        onStreamVolumeChange = onMasterVolumeChange,
-                        onStepStreamVolume = onStepMasterVolume,
-                        onToggleStreamMute = onToggleMasterMute,
-                        onSystemVolumeFractionChange = onSystemVolumeFractionChange,
-                        onStepSystemVolume = onStepSystemVolume,
-                        onToggleSystemMute = onToggleSystemMute,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
                     Spacer(modifier = Modifier.height(12.dp))
                 }
             }
@@ -392,16 +330,14 @@ private fun NotificationsSettingsCard(
     motionStatusMessage: String?,
     onTogglePush: () -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
-    onSetAutoStartPolling: (Boolean) -> Unit,
+    onToggleMute: () -> Unit,
     onSetDetectHuman: (Boolean) -> Unit,
     onSetDetectAnimal: (Boolean) -> Unit,
     onSetDetectVehicle: (Boolean) -> Unit,
     onSetDetectGeneralMotion: (Boolean) -> Unit,
-    onSetFilterBriefGeneralMotion: (Boolean) -> Unit,
+    onSetMotionSensitivity: (MotionSensitivity) -> Unit,
     onCycleAlertCooldown: () -> Unit,
-    onToggleMutedMotionChannel: (Int) -> Unit,
-    onCyclePollInterval: () -> Unit,
-    onTestNotification: () -> Unit
+    onToggleMutedMotionChannel: (Int) -> Unit
 ) {
     val displayChannels = remember(activeChannels, fallbackChannelCount) {
         if (activeChannels.isNotEmpty()) {
@@ -463,12 +399,16 @@ private fun NotificationsSettingsCard(
         )
 
         SettingsToggleRow(
-            title = "Auto-Start Background Motion Monitor",
-            subtitle = "Begin polling Dahua AI/SMD CGI automatically upon DVR login",
-            icon = Icons.Rounded.Radar,
-            checked = settings.autoStartMotionPolling,
-            onToggle = { onSetAutoStartPolling(!settings.autoStartMotionPolling) },
-            modifier = Modifier.testTag("auto_motion_toggle")
+            title = "Mute Camera Audio",
+            subtitle = if (settings.isMuted) {
+                "Muted — live camera audio is silenced (adjust volume with TV/phone buttons)"
+            } else {
+                "Unmuted — adjust playback volume with your TV remote or phone buttons"
+            },
+            icon = if (settings.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            checked = settings.isMuted,
+            onToggle = onToggleMute,
+            modifier = Modifier.testTag("settings_mute_toggle")
         )
 
         SettingsToggleRow(
@@ -498,6 +438,11 @@ private fun NotificationsSettingsCard(
             modifier = Modifier.testTag("detect_vehicle_toggle")
         )
 
+        MotionSensitivitySliderCard(
+            sensitivity = settings.motionSensitivity,
+            onSelectSensitivity = onSetMotionSensitivity
+        )
+
         SettingsToggleRow(
             title = "General Motion (Insects / Plants)",
             subtitle = "Keep OFF to block flying insects & swaying trees; turn ON only if DVR lacks SMD AI",
@@ -505,15 +450,6 @@ private fun NotificationsSettingsCard(
             checked = settings.detectGeneralMotion,
             onToggle = { onSetDetectGeneralMotion(!settings.detectGeneralMotion) },
             modifier = Modifier.testTag("detect_general_motion_toggle")
-        )
-
-        SettingsToggleRow(
-            title = "Anti-Insect Brief Motion Filter",
-            subtitle = "Require 2 consecutive motion polls in General Motion so brief insects & shadows are ignored",
-            icon = Icons.Rounded.FilterAlt,
-            checked = settings.filterBriefGeneralMotion,
-            onToggle = { onSetFilterBriefGeneralMotion(!settings.filterBriefGeneralMotion) },
-            modifier = Modifier.testTag("filter_brief_general_toggle")
         )
 
         Surface(
@@ -599,70 +535,6 @@ private fun NotificationsSettingsCard(
                 }
             }
         }
-
-        Surface(
-            onClick = onCyclePollInterval,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("poll_interval_button"),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurfaceElevated,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceVariant,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = TvPrimary
-                    )
-                    Column {
-                        Text(
-                            text = "Motion Polling Interval",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Tap or press OK to cycle frequency",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvTextSecondary
-                        )
-                    }
-                }
-                Text(
-                    text = "Every ${settings.pollIntervalSeconds}s",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TvPrimary
-                )
-            }
-        }
-
-        TvActionChip(
-            label = "Send Test Notification",
-            icon = Icons.Rounded.NotificationsActive,
-            selected = settings.pushNotificationsEnabled,
-            onClick = onTestNotification,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_test_notification_button")
-        )
     }
 }
 
@@ -736,6 +608,108 @@ private fun SettingsToggleRow(
                     uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
                 )
             )
+        }
+    }
+}
+
+@Composable
+private fun MotionSensitivitySliderCard(
+    sensitivity: MotionSensitivity,
+    onSelectSensitivity: (MotionSensitivity) -> Unit
+) {
+    val accentColor = when (sensitivity) {
+        MotionSensitivity.LOW -> TvLiveEmerald
+        MotionSensitivity.MEDIUM -> TvPrimary
+        MotionSensitivity.HIGH -> TvWarningAmber
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(TvSurfaceElevated)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Speed,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Motion Detection Sensitivity",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TvTextPrimary
+                    )
+                    Text(
+                        text = sensitivity.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextSecondary
+                    )
+                }
+            }
+
+            Text(
+                text = sensitivity.label,
+                style = MaterialTheme.typography.titleSmall,
+                color = accentColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentColor.copy(alpha = 0.16f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+
+        Slider(
+            value = sensitivity.sliderIndex.toFloat(),
+            onValueChange = { value ->
+                val resolved = MotionSensitivity.fromSliderValue(value)
+                if (resolved != sensitivity) {
+                    onSelectSensitivity(resolved)
+                }
+            },
+            valueRange = 0f..2f,
+            steps = 1,
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = TvSurfaceVariant,
+                activeTickColor = TvBackground,
+                inactiveTickColor = TvTextSecondary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("motion_sensitivity_slider")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MotionSensitivity.entries.forEach { level ->
+                val selected = level == sensitivity
+                TvActionChip(
+                    label = level.label,
+                    selected = selected && level != MotionSensitivity.HIGH,
+                    highlightAmber = selected && level == MotionSensitivity.HIGH,
+                    onClick = { onSelectSensitivity(level) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("motion_sensitivity_${level.name.lowercase()}")
+                )
+            }
         }
     }
 }

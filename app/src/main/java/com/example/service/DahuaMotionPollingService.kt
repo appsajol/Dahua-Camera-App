@@ -28,6 +28,7 @@ import com.example.data.DahuaLightController
 import com.example.data.DvrConnectionConfig
 import com.example.data.MotionAlertEvent
 import com.example.data.MotionDetectionCategory
+import com.example.data.MotionSensitivity
 import com.example.ui.audio.EmergencyWhistlePlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,9 @@ class DahuaMotionPollingService : Service() {
 
     @Volatile
     private var alertCooldownMs: Long = DEFAULT_ALERT_COOLDOWN_MS
+
+    @Volatile
+    private var motionSensitivity: MotionSensitivity = MotionSensitivity.MEDIUM
 
     @Volatile
     private var filterBriefGeneralMotion: Boolean = true
@@ -111,6 +115,10 @@ class DahuaMotionPollingService : Service() {
             ACTION_UPDATE_SETTINGS -> {
                 pushNotificationsEnabled = intent.getBooleanExtra(EXTRA_PUSH_ENABLED, pushNotificationsEnabled)
                 toastAlertsEnabled = intent.getBooleanExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
+                intent.getStringExtra(EXTRA_MOTION_SENSITIVITY)?.let { name ->
+                    runCatching { MotionSensitivity.valueOf(name) }
+                        .onSuccess { motionSensitivity = it }
+                }
                 filterBriefGeneralMotion = intent.getBooleanExtra(EXTRA_FILTER_BRIEF_GENERAL, filterBriefGeneralMotion)
                 detectHuman = intent.getBooleanExtra(EXTRA_DETECT_HUMAN, detectHuman)
                 detectVehicle = intent.getBooleanExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
@@ -160,6 +168,9 @@ class DahuaMotionPollingService : Service() {
 
                 pushNotificationsEnabled = intent?.getBooleanExtra(EXTRA_PUSH_ENABLED, true) ?: true
                 toastAlertsEnabled = intent?.getBooleanExtra(EXTRA_TOAST_ENABLED, true) ?: true
+                motionSensitivity = intent?.getStringExtra(EXTRA_MOTION_SENSITIVITY)?.let { name ->
+                    runCatching { MotionSensitivity.valueOf(name) }.getOrNull()
+                } ?: MotionSensitivity.MEDIUM
                 filterBriefGeneralMotion = intent?.getBooleanExtra(EXTRA_FILTER_BRIEF_GENERAL, true) ?: true
                 detectHuman = intent?.getBooleanExtra(EXTRA_DETECT_HUMAN, true) ?: true
                 detectVehicle = intent?.getBooleanExtra(EXTRA_DETECT_VEHICLE, true) ?: true
@@ -238,10 +249,10 @@ class DahuaMotionPollingService : Service() {
 
         pollingJob = serviceScope.launch {
             var consecutiveFailures = 0
-            val consecutiveGeneralCounts = mutableMapOf<Int, Int>()
+            val consecutiveCategoryCounts = mutableMapOf<Int, Pair<MotionDetectionCategory, Int>>()
             while (isActive) {
                 if (!detectHuman && !detectVehicle && !detectAnimal && !detectGeneralMotion) {
-                    consecutiveGeneralCounts.clear()
+                    consecutiveCategoryCounts.clear()
                     MotionMonitorBus.setMonitoringState(true, "All motion detection filters paused")
                     MotionMonitorBus.updateActiveChannels(emptySet())
                     delay(maxOf(pollIntervalMs, 12_000L))
@@ -259,6 +270,7 @@ class DahuaMotionPollingService : Service() {
                 pollResult.fold(
                     onSuccess = { smartResult ->
                         consecutiveFailures = 0
+                        val currentSensitivity = motionSensitivity
                         val muted = mutedMotionChannels
                         val unmutedMap = if (muted.isEmpty()) {
                             smartResult.channelCategories
@@ -266,17 +278,21 @@ class DahuaMotionPollingService : Service() {
                             smartResult.channelCategories.filterKeys { it !in muted }
                         }
 
-                        // Clear brief-motion streak for channels no longer reporting GENERAL motion
-                        consecutiveGeneralCounts.keys.removeAll { ch ->
-                            unmutedMap[ch] != MotionDetectionCategory.GENERAL
+                        // Clear streak for channels no longer active or whose category changed
+                        consecutiveCategoryCounts.entries.removeAll { (ch, pair) ->
+                            unmutedMap[ch] != pair.first
                         }
                         val sustainedMap = unmutedMap.filter { (ch, category) ->
-                            if (category == MotionDetectionCategory.GENERAL && filterBriefGeneralMotion) {
-                                val streak = (consecutiveGeneralCounts[ch] ?: 0) + 1
-                                consecutiveGeneralCounts[ch] = streak
-                                streak >= 2
-                            } else {
+                            val requiredPolls = currentSensitivity.requiredPollsFor(
+                                category = category,
+                                filterBriefGeneralMotion = filterBriefGeneralMotion
+                            )
+                            if (requiredPolls <= 1) {
                                 true
+                            } else {
+                                val nextStreak = ((consecutiveCategoryCounts[ch]?.takeIf { it.first == category }?.second) ?: 0) + 1
+                                consecutiveCategoryCounts[ch] = category to nextStreak
+                                nextStreak >= requiredPolls
                             }
                         }
 
@@ -284,18 +300,24 @@ class DahuaMotionPollingService : Service() {
 
                         val statusText = when {
                             !smartResult.anyEndpointSucceeded && !detectGeneralMotion ->
-                                "SmartMotion (SMD) CGI unavailable • General Motion OFF (Insects/Plants blocked)"
+                                "SmartMotion (SMD) CGI unavailable • General Motion OFF (${currentSensitivity.label} Sens.)"
                             else -> {
                                 val activeLabels = buildList {
                                     if (detectHuman) add("Human")
                                     if (detectAnimal) add("Animal")
                                     if (detectVehicle) add("Vehicle")
                                     if (detectGeneralMotion) {
-                                        add(if (filterBriefGeneralMotion) "Sustained Motion" else "All Motion")
+                                        add(
+                                            when {
+                                                currentSensitivity == MotionSensitivity.LOW -> "3-Poll Motion"
+                                                filterBriefGeneralMotion && currentSensitivity != MotionSensitivity.HIGH -> "Sustained Motion"
+                                                else -> "All Motion"
+                                            }
+                                        )
                                     }
                                 }.joinToString(", ")
                                 val mutedSuffix = if (muted.isNotEmpty()) " • ${muted.size} CH muted" else ""
-                                "Active ($activeLabels$mutedSuffix) • ${config.host}"
+                                "Active ($activeLabels • ${currentSensitivity.label} Sens.$mutedSuffix) • ${config.host}"
                             }
                         }
                         MotionMonitorBus.setMonitoringState(true, statusText)
@@ -494,6 +516,7 @@ class DahuaMotionPollingService : Service() {
         private const val EXTRA_TOAST_ENABLED = "extra_toast_enabled"
         private const val EXTRA_POLL_INTERVAL_SEC = "extra_poll_interval_sec"
         private const val EXTRA_ALERT_COOLDOWN_SEC = "extra_alert_cooldown_sec"
+        private const val EXTRA_MOTION_SENSITIVITY = "extra_motion_sensitivity"
         private const val EXTRA_FILTER_BRIEF_GENERAL = "extra_filter_brief_general"
         private const val EXTRA_DETECT_HUMAN = "extra_detect_human"
         private const val EXTRA_DETECT_VEHICLE = "extra_detect_vehicle"
@@ -590,6 +613,7 @@ class DahuaMotionPollingService : Service() {
             toastAlertsEnabled: Boolean,
             pollIntervalSeconds: Int,
             alertCooldownSeconds: Int = 60,
+            motionSensitivity: MotionSensitivity = MotionSensitivity.MEDIUM,
             filterBriefGeneralMotion: Boolean = true,
             detectHuman: Boolean = true,
             detectVehicle: Boolean = true,
@@ -608,6 +632,7 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
                 putExtra(EXTRA_ALERT_COOLDOWN_SEC, alertCooldownSeconds)
+                putExtra(EXTRA_MOTION_SENSITIVITY, motionSensitivity.name)
                 putExtra(EXTRA_FILTER_BRIEF_GENERAL, filterBriefGeneralMotion)
                 putExtra(EXTRA_DETECT_HUMAN, detectHuman)
                 putExtra(EXTRA_DETECT_VEHICLE, detectVehicle)
@@ -629,6 +654,7 @@ class DahuaMotionPollingService : Service() {
             toastAlertsEnabled: Boolean,
             pollIntervalSeconds: Int,
             alertCooldownSeconds: Int = 60,
+            motionSensitivity: MotionSensitivity = MotionSensitivity.MEDIUM,
             filterBriefGeneralMotion: Boolean = true,
             detectHuman: Boolean = true,
             detectVehicle: Boolean = true,
@@ -646,6 +672,7 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_TOAST_ENABLED, toastAlertsEnabled)
                 putExtra(EXTRA_POLL_INTERVAL_SEC, pollIntervalSeconds)
                 putExtra(EXTRA_ALERT_COOLDOWN_SEC, alertCooldownSeconds)
+                putExtra(EXTRA_MOTION_SENSITIVITY, motionSensitivity.name)
                 putExtra(EXTRA_FILTER_BRIEF_GENERAL, filterBriefGeneralMotion)
                 putExtra(EXTRA_DETECT_HUMAN, detectHuman)
                 putExtra(EXTRA_DETECT_VEHICLE, detectVehicle)

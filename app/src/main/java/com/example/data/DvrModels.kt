@@ -204,11 +204,77 @@ data class CameraWhistleSchedule(
 
 @Serializable
 enum class CameraLightMode(val label: String, val shortLabel: String) {
-    INTELLIGENT(label = "Intelligent (Night Human → White LED)", shortLabel = "Intelligent"),
-    WHITE_LED_ON(label = "White LED ON", shortLabel = "White LED"),
-    IR_NIGHT_VISION(label = "IR Night Vision", shortLabel = "IR Night"),
-    AUTO(label = "Auto (DVR Default)", shortLabel = "Auto"),
-    OFF(label = "Light OFF", shortLabel = "Off")
+    INTELLIGENT(label = "Intelligent Mode • Auto", shortLabel = "Intelligent: Auto"),
+    WHITE_LED_ON(label = "White Light • Enable", shortLabel = "White: Enable"),
+    WHITE_LED_AUTO(label = "White Light • Auto", shortLabel = "White: Auto"),
+    OFF(label = "White Light • Disable", shortLabel = "White: Disable"),
+    IR_NIGHT_VISION(label = "IR Mode • Enable", shortLabel = "IR: Enable"),
+    IR_AUTO(label = "IR Mode • Auto", shortLabel = "IR: Auto"),
+    IR_DISABLE(label = "IR Mode • Disable", shortLabel = "IR: Disable"),
+    AUTO(label = "Auto (DVR Default)", shortLabel = "Auto")
+}
+
+@Serializable
+enum class MotionSensitivity(
+    val label: String,
+    val sliderIndex: Int,
+    val requiredGeneralPolls: Int,
+    val requiredAnimalPolls: Int,
+    val dahuaLevel: Int,
+    val dahuaThreshold: Int,
+    val description: String
+) {
+    LOW(
+        label = "Low",
+        sliderIndex = 0,
+        requiredGeneralPolls = 3,
+        requiredAnimalPolls = 2,
+        dahuaLevel = 2,
+        dahuaThreshold = 35,
+        description = "Strict noise filter — ignores wind-blown trees, shadows & flying insects (3-poll confirmation)"
+    ),
+    MEDIUM(
+        label = "Medium",
+        sliderIndex = 1,
+        requiredGeneralPolls = 2,
+        requiredAnimalPolls = 1,
+        dahuaLevel = 4,
+        dahuaThreshold = 18,
+        description = "Balanced — filters brief insects & single-frame tree sway (2-poll confirmation)"
+    ),
+    HIGH(
+        label = "High",
+        sliderIndex = 2,
+        requiredGeneralPolls = 1,
+        requiredAnimalPolls = 1,
+        dahuaLevel = 6,
+        dahuaThreshold = 5,
+        description = "Maximum sensitivity — alerts immediately on any motion event"
+    );
+
+    fun requiredPollsFor(
+        category: MotionDetectionCategory,
+        filterBriefGeneralMotion: Boolean = true
+    ): Int = when (category) {
+        MotionDetectionCategory.GENERAL -> when (this) {
+            LOW -> requiredGeneralPolls
+            MEDIUM -> if (filterBriefGeneralMotion) requiredGeneralPolls else 1
+            HIGH -> 1
+        }
+        MotionDetectionCategory.ANIMAL -> requiredAnimalPolls
+        MotionDetectionCategory.HUMAN,
+        MotionDetectionCategory.VEHICLE -> 1
+    }
+
+    companion object {
+        fun fromSliderValue(value: Float): MotionSensitivity {
+            return when (kotlin.math.round(value).toInt().coerceIn(0, 2)) {
+                0 -> LOW
+                1 -> MEDIUM
+                else -> HIGH
+            }
+        }
+    }
 }
 
 @Serializable
@@ -218,6 +284,7 @@ data class AppSettings(
     val autoStartMotionPolling: Boolean = true,
     val pollIntervalSeconds: Int = 5,
     val alertCooldownSeconds: Int = 60,
+    val motionSensitivity: MotionSensitivity = MotionSensitivity.MEDIUM,
     val filterBriefGeneralMotion: Boolean = true,
     val detectHuman: Boolean = true,
     val detectVehicle: Boolean = true,

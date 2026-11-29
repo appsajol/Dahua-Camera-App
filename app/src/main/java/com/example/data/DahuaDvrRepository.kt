@@ -244,6 +244,51 @@ class DahuaDvrRepository {
         )
     }
 
+    suspend fun applyMotionSensitivityToDvr(
+        session: DvrSession,
+        sensitivity: MotionSensitivity,
+        appContext: Context? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!session.httpApiAvailable || session.config.host.isBlank()) return@withContext false
+        val baseUrl = session.config.buildHttpBaseUrl()
+        val client = createAuthenticatedHttpClient(session.config, appContext)
+            .newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(3000, TimeUnit.MILLISECONDS)
+            .build()
+
+        val rawConfig = try {
+            val req = Request.Builder()
+                .url("$baseUrl/cgi-bin/configManager.cgi?action=getConfig&name=MotionDetect")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext false
+
+        val setUrls = buildMotionSensitivityUrls(
+            baseUrl = baseUrl,
+            rawMotionDetectConfig = rawConfig,
+            sensitivity = sensitivity
+        )
+        for (url in setUrls) {
+            val ok = try {
+                val req = Request.Builder().url(url).get().build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    resp.isSuccessful && !body.contains("Error", ignoreCase = true)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (ok) return@withContext true
+        }
+        false
+    }
+
     data class SmartMotionPollResult(
         val channelCategories: Map<Int, MotionDetectionCategory>,
         val anyEndpointSucceeded: Boolean,
@@ -574,6 +619,46 @@ class DahuaDvrRepository {
 
         fun buildCameraLightUrls(baseUrl: String, channel: Int, enabled: Boolean): List<String> {
             return DahuaLightController.buildStaticLightUrls(baseUrl, channel, enabled)
+        }
+
+        /**
+         * Builds Dahua `MotionDetect` CGI `setConfig` URLs matching the DVR's actual
+         * sensitivity/threshold property names (`Level`, `Sensitivity`, `Sensitive`, `Threshold`).
+         */
+        fun buildMotionSensitivityUrls(
+            baseUrl: String,
+            rawMotionDetectConfig: String,
+            sensitivity: MotionSensitivity
+        ): List<String> {
+            val paramRegex = Regex("""table\.(MotionDetect\[\d+][^\s=]*\.(?:Sensitive|Sensitivity|Level|Threshold))=""")
+            val levelParams = mutableListOf<String>()
+            val thresholdParams = mutableListOf<String>()
+
+            rawMotionDetectConfig.lineSequence().forEach { line ->
+                val match = paramRegex.find(line.trim()) ?: return@forEach
+                val key = match.groupValues[1]
+                when {
+                    key.endsWith(".Threshold", ignoreCase = true) -> {
+                        thresholdParams += "$key=${sensitivity.dahuaThreshold}"
+                    }
+                    else -> {
+                        levelParams += "$key=${sensitivity.dahuaLevel}"
+                    }
+                }
+            }
+
+            val urls = mutableListOf<String>()
+            val combined = levelParams + thresholdParams
+            if (combined.isNotEmpty()) {
+                urls += "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&${combined.distinct().joinToString("&")}"
+            }
+            if (levelParams.isNotEmpty()) {
+                urls += "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&${levelParams.distinct().joinToString("&")}"
+            }
+            if (thresholdParams.isNotEmpty()) {
+                urls += "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&${thresholdParams.distinct().joinToString("&")}"
+            }
+            return urls.distinct()
         }
     }
 }

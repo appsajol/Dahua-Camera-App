@@ -27,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -89,7 +91,7 @@ fun CameraLightSettingsCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Control White LED, IR Night Vision, Intelligent (IR idle → White LED on Human at night), Auto, or Off",
+                    text = "Turns on the light based on lighting conditions (Intelligent Mode, White Light Mode, IR Mode)",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvTextSecondary
                 )
@@ -103,24 +105,15 @@ fun CameraLightSettingsCard(
             fontWeight = FontWeight.SemiBold
         )
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val allNumbers = displayChannels.map { it.first }
-            CameraLightMode.entries.forEach { mode ->
-                TvActionChip(
-                    label = "All: ${mode.shortLabel}",
-                    icon = modeIcon(mode),
-                    highlightAmber = mode == CameraLightMode.WHITE_LED_ON,
-                    onClick = { onSetAllCamerasLightMode(allNumbers, mode) },
-                    modifier = Modifier.testTag("camera_light_all_${mode.name.lowercase()}")
-                )
-            }
-        }
+        val allNumbers = displayChannels.map { it.first }
+        CameraLightModeGroups(
+            activeMode = null,
+            testTagPrefix = "camera_light_all",
+            onSelectMode = { mode -> onSetAllCamerasLightMode(allNumbers, mode) }
+        )
 
         Text(
-            text = "Per-Camera Lighting Mode",
+            text = "Per-Camera Light Control",
             style = MaterialTheme.typography.labelLarge,
             color = TvTextPrimary,
             fontWeight = FontWeight.SemiBold,
@@ -154,12 +147,7 @@ fun CameraLightSettingsCard(
                             Icon(
                                 imageVector = Icons.Rounded.Videocam,
                                 contentDescription = null,
-                                tint = when (activeMode) {
-                                    CameraLightMode.WHITE_LED_ON -> TvWarningAmber
-                                    CameraLightMode.INTELLIGENT -> TvLiveEmerald
-                                    CameraLightMode.IR_NIGHT_VISION, CameraLightMode.AUTO -> TvPrimary
-                                    CameraLightMode.OFF -> TvTextSecondary
-                                },
+                                tint = lightModeAccentColor(activeMode),
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -171,14 +159,9 @@ fun CameraLightSettingsCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Mode: ${activeMode.label}",
+                                    text = activeMode.label,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = when (activeMode) {
-                                        CameraLightMode.WHITE_LED_ON -> TvWarningAmber
-                                        CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> TvLiveEmerald
-                                        CameraLightMode.IR_NIGHT_VISION -> TvPrimary
-                                        CameraLightMode.OFF -> TvTextSecondary
-                                    }
+                                    color = lightModeAccentColor(activeMode)
                                 )
                             }
                         }
@@ -192,21 +175,103 @@ fun CameraLightSettingsCard(
                         }
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CameraLightMode.entries.forEach { mode ->
-                            val selected = activeMode == mode
-                            TvActionChip(
-                                label = mode.shortLabel,
-                                icon = modeIcon(mode),
-                                selected = selected && mode != CameraLightMode.WHITE_LED_ON,
-                                highlightAmber = selected && mode == CameraLightMode.WHITE_LED_ON,
-                                onClick = { onSetCameraLightMode(chNumber, mode) },
-                                modifier = Modifier.testTag("camera_light_${chNumber}_${mode.name.lowercase()}")
-                            )
-                        }
+                    CameraLightModeGroups(
+                        activeMode = activeMode,
+                        testTagPrefix = "camera_light_$chNumber",
+                        onSelectMode = { mode -> onSetCameraLightMode(chNumber, mode) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class LightModeOption(
+    val mode: CameraLightMode,
+    val buttonLabel: String
+)
+
+private data class LightModeGroup(
+    val title: String,
+    val options: List<LightModeOption>
+)
+
+private val DMSS_LIGHT_GROUPS = listOf(
+    LightModeGroup(
+        title = "Intelligent Mode",
+        options = listOf(
+            LightModeOption(CameraLightMode.INTELLIGENT, "Auto")
+        )
+    ),
+    LightModeGroup(
+        title = "White Light Mode",
+        options = listOf(
+            LightModeOption(CameraLightMode.OFF, "Disable"),
+            LightModeOption(CameraLightMode.WHITE_LED_ON, "Enable"),
+            LightModeOption(CameraLightMode.WHITE_LED_AUTO, "Auto")
+        )
+    ),
+    LightModeGroup(
+        title = "IR Mode",
+        options = listOf(
+            LightModeOption(CameraLightMode.IR_DISABLE, "Disable"),
+            LightModeOption(CameraLightMode.IR_NIGHT_VISION, "Enable"),
+            LightModeOption(CameraLightMode.IR_AUTO, "Auto")
+        )
+    )
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CameraLightModeGroups(
+    activeMode: CameraLightMode?,
+    testTagPrefix: String,
+    onSelectMode: (CameraLightMode) -> Unit,
+    largeMode: Boolean = false,
+    firstItemFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        DMSS_LIGHT_GROUPS.forEachIndexed { groupIdx, group ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = group.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvTextSecondary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    group.options.forEachIndexed { optIdx, option ->
+                        val mode = option.mode
+                        val selected = activeMode == mode
+                        val isWhiteActive = mode == CameraLightMode.WHITE_LED_ON || mode == CameraLightMode.WHITE_LED_AUTO
+                        val chipModifier = Modifier
+                            .testTag("${testTagPrefix}_${mode.name.lowercase()}")
+                            .let { base ->
+                                if (groupIdx == 0 && optIdx == 0 && firstItemFocusRequester != null) {
+                                    base.let {
+                                        // attach FocusRequester via import-free extension inside Compose
+                                        it.then(Modifier.focusRequester(firstItemFocusRequester))
+                                    }
+                                } else {
+                                    base
+                                }
+                            }
+                        TvActionChip(
+                            label = option.buttonLabel,
+                            icon = lightModeIcon(mode),
+                            selected = selected && !isWhiteActive,
+                            highlightAmber = selected && isWhiteActive,
+                            largeMode = largeMode,
+                            onClick = { onSelectMode(mode) },
+                            modifier = chipModifier
+                        )
                     }
                 }
             }
@@ -214,10 +279,17 @@ fun CameraLightSettingsCard(
     }
 }
 
-private fun modeIcon(mode: CameraLightMode): ImageVector = when (mode) {
+fun lightModeIcon(mode: CameraLightMode): ImageVector = when (mode) {
     CameraLightMode.INTELLIGENT -> Icons.Rounded.AutoAwesome
-    CameraLightMode.WHITE_LED_ON -> Icons.Rounded.WbSunny
-    CameraLightMode.IR_NIGHT_VISION -> Icons.Rounded.NightsStay
+    CameraLightMode.WHITE_LED_ON, CameraLightMode.WHITE_LED_AUTO -> Icons.Rounded.WbSunny
+    CameraLightMode.IR_NIGHT_VISION, CameraLightMode.IR_AUTO -> Icons.Rounded.NightsStay
     CameraLightMode.AUTO -> Icons.Rounded.AutoMode
-    CameraLightMode.OFF -> Icons.Rounded.FlashOff
+    CameraLightMode.OFF, CameraLightMode.IR_DISABLE -> Icons.Rounded.FlashOff
+}
+
+fun lightModeAccentColor(mode: CameraLightMode) = when (mode) {
+    CameraLightMode.WHITE_LED_ON, CameraLightMode.WHITE_LED_AUTO -> TvWarningAmber
+    CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> TvLiveEmerald
+    CameraLightMode.IR_NIGHT_VISION, CameraLightMode.IR_AUTO -> TvPrimary
+    CameraLightMode.OFF, CameraLightMode.IR_DISABLE -> TvTextSecondary
 }
