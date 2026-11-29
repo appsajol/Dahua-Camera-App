@@ -49,10 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.LocalContentColor as TvLocalContentColor
-import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.CameraChannel
 import com.example.data.CameraWhistleSchedule
@@ -141,70 +137,60 @@ fun EmergencyWhistleSettingsCard(
         }
 
         // Master Emergency Whistle Toggle
-        Surface(
+        DualSurface(
             onClick = { onSetMasterWhistleEnabled(!settings.emergencyWhistleEnabled) },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("emergency_whistle_master_toggle"),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurfaceElevated,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceVariant,
-                focusedContentColor = Color.White
+            shape = RoundedCornerShape(12.dp),
+            containerColor = TvSurfaceElevated,
+            contentColor = TvTextPrimary,
+            focusedContainerColor = TvSurfaceVariant,
+            focusedContentColor = Color.White,
+            borderStroke = BorderStroke(
+                1.dp,
+                if (settings.emergencyWhistleEnabled) TvWarningAmber.copy(alpha = 0.7f) else TvBorderSubtle
             ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(
-                    BorderStroke(
-                        1.dp,
-                        if (settings.emergencyWhistleEnabled) TvWarningAmber.copy(alpha = 0.7f) else TvBorderSubtle
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
-            )
-        ) {
-            val resolvedColor = TvLocalContentColor.current
-            CompositionLocalProvider(LocalContentColor provides resolvedColor) {
-                Row(
+            focusedBorderStroke = BorderStroke(3.dp, Color.White)
+        ) { _, resolvedColor ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f)
+                        .padding(end = 12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp)
-                    ) {
-                        Text(
-                            text = "Motion Emergency Whistle",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = resolvedColor
-                        )
-                        Text(
-                            text = if (settings.emergencyWhistleEnabled) {
-                                "Armed — whistle sounds during each camera's active schedule"
-                            } else {
-                                "Off — only push/toast alerts will trigger"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvTextSecondary
-                        )
-                    }
-
-                    Switch(
-                        checked = settings.emergencyWhistleEnabled,
-                        onCheckedChange = null,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = TvBackground,
-                            checkedTrackColor = TvWarningAmber,
-                            uncheckedThumbColor = TvTextSecondary,
-                            uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
-                        )
+                    Text(
+                        text = "Motion Emergency Whistle",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = resolvedColor
+                    )
+                    Text(
+                        text = if (settings.emergencyWhistleEnabled) {
+                            "Armed — whistle sounds during each camera's active schedule"
+                        } else {
+                            "Off — only push/toast alerts will trigger"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextSecondary
                     )
                 }
+
+                Switch(
+                    checked = settings.emergencyWhistleEnabled,
+                    onCheckedChange = null,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = TvBackground,
+                        checkedTrackColor = TvWarningAmber,
+                        uncheckedThumbColor = TvTextSecondary,
+                        uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
+                    )
+                )
             }
         }
 
@@ -287,73 +273,66 @@ fun EmergencyWhistleSettingsCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
+            DualSurface(
                 onClick = { onSetCameraWhistleEnabled(chNumber, !schedule.enabled) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("whistle_camera_toggle_$chNumber"),
-                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    contentColor = TvTextPrimary,
-                    focusedContainerColor = TvSurfaceVariant,
-                    focusedContentColor = Color.White
-                ),
-                border = ClickableSurfaceDefaults.border(
-                    focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(10.dp))
-                )
-            ) {
-                val rowTextColor = TvLocalContentColor.current
-                CompositionLocalProvider(LocalContentColor provides rowTextColor) {
+                shape = RoundedCornerShape(10.dp),
+                containerColor = Color.Transparent,
+                contentColor = TvTextPrimary,
+                focusedContainerColor = TvSurfaceVariant,
+                focusedContentColor = Color.White,
+                focusedBorderStroke = BorderStroke(3.dp, Color.White)
+            ) { _, rowTextColor ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Videocam,
-                                contentDescription = null,
-                                tint = if (schedule.enabled && settings.emergencyWhistleEnabled) TvWarningAmber else TvTextSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = chTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = rowTextColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (schedule.enabled) {
-                                        "Active Window: ${schedule.formattedWindow()}"
-                                    } else {
-                                        "Whistle disabled for this camera"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (schedule.enabled) TvLiveEmerald else TvTextSecondary
-                                )
-                            }
-                        }
-
-                        Switch(
-                            checked = schedule.enabled,
-                            onCheckedChange = null,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = TvBackground,
-                                checkedTrackColor = TvPrimary,
-                                uncheckedThumbColor = TvTextSecondary,
-                                uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
-                            )
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = null,
+                            tint = if (schedule.enabled && settings.emergencyWhistleEnabled) TvWarningAmber else TvTextSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = chTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = rowTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (schedule.enabled) {
+                                    "Active Window: ${schedule.formattedWindow()}"
+                                } else {
+                                    "Whistle disabled for this camera"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (schedule.enabled) TvLiveEmerald else TvTextSecondary
+                            )
+                        }
                     }
+
+                    Switch(
+                        checked = schedule.enabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = TvBackground,
+                            checkedTrackColor = TvPrimary,
+                            uncheckedThumbColor = TvTextSecondary,
+                            uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
+                        )
+                    )
                 }
             }
 
@@ -441,45 +420,35 @@ private fun TimeSlotChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    DualSurface(
         onClick = onClick,
         modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (enabled) Color(0xFF0C4A6E) else TvSurface,
-            contentColor = if (enabled) Color(0xFFBAE6FD) else TvTextSecondary,
-            focusedContainerColor = TvPrimary,
-            focusedContentColor = Color(0xFF041B29)
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(1.dp, if (enabled) TvPrimary.copy(alpha = 0.7f) else TvBorderSubtle),
-                shape = RoundedCornerShape(12.dp)
-            ),
-            focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
-    ) {
-        val resolvedColor = TvLocalContentColor.current
-        CompositionLocalProvider(LocalContentColor provides resolvedColor) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AccessTime,
-                    contentDescription = null,
-                    tint = resolvedColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "$prefix: $timeText",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = resolvedColor,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+        shape = RoundedCornerShape(12.dp),
+        containerColor = if (enabled) Color(0xFF0C4A6E) else TvSurface,
+        contentColor = if (enabled) Color(0xFFBAE6FD) else TvTextSecondary,
+        focusedContainerColor = TvPrimary,
+        focusedContentColor = Color(0xFF041B29),
+        borderStroke = BorderStroke(1.dp, if (enabled) TvPrimary.copy(alpha = 0.7f) else TvBorderSubtle),
+        focusedBorderStroke = BorderStroke(3.dp, Color.White),
+        focusedScale = 1.04f
+    ) { _, resolvedColor ->
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AccessTime,
+                contentDescription = null,
+                tint = resolvedColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "$prefix: $timeText",
+                style = MaterialTheme.typography.labelLarge,
+                color = resolvedColor,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

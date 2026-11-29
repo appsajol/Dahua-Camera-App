@@ -67,12 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.DvrSession
 import com.example.data.MotionAlertEvent
+import com.example.ui.components.DualSurface
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
@@ -334,21 +332,17 @@ fun EventsTabContent(
                     items = recentAlerts,
                     key = { "${it.channelNumber}_${it.timestampMs}" }
                 ) { alert ->
-                    Surface(
+                    DualSurface(
                         onClick = { onOpenChannel(alert.channelNumber) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = TvSurface,
-                            contentColor = TvTextPrimary,
-                            focusedContainerColor = TvSurfaceElevated,
-                            focusedContentColor = Color.White
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                        )
-                    ) {
+                        shape = RoundedCornerShape(12.dp),
+                        containerColor = TvSurface,
+                        contentColor = TvTextPrimary,
+                        focusedContainerColor = TvSurfaceElevated,
+                        focusedContentColor = Color.White,
+                        borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+                        focusedBorderStroke = BorderStroke(3.dp, Color.White)
+                    ) { _, _ ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -595,22 +589,18 @@ fun MeTabContent(
 
             HorizontalDivider(thickness = 0.75.dp, color = TvBorderSubtle.copy(alpha = 0.5f), modifier = Modifier.padding(start = 16.dp))
 
-            Surface(
+            DualSurface(
                 onClick = onOpenSettings,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("me_full_settings_button"),
-                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = TvSurface,
-                    contentColor = TvTextPrimary,
-                    focusedContainerColor = TvSurfaceElevated,
-                    focusedContentColor = Color.White
-                ),
-                border = ClickableSurfaceDefaults.border(
-                    focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(14.dp))
-                )
-            ) {
+                shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
+                containerColor = TvSurface,
+                contentColor = TvTextPrimary,
+                focusedContainerColor = TvSurfaceElevated,
+                focusedContentColor = Color.White,
+                focusedBorderStroke = BorderStroke(3.dp, Color.White)
+            ) { _, _ ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -671,20 +661,16 @@ private fun MeToggleItem(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    DualSurface(
         onClick = onToggle,
         modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(4.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = TvSurface,
-            contentColor = TvTextPrimary,
-            focusedContainerColor = TvSurfaceElevated,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(8.dp))
-        )
-    ) {
+        shape = RoundedCornerShape(8.dp),
+        containerColor = TvSurface,
+        contentColor = TvTextPrimary,
+        focusedContainerColor = TvSurfaceElevated,
+        focusedContentColor = Color.White,
+        focusedBorderStroke = BorderStroke(3.dp, Color.White)
+    ) { _, _ ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()

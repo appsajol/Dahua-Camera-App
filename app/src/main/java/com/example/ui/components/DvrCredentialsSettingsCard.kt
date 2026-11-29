@@ -69,13 +69,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.OutlinedButtonDefaults
-import androidx.tv.material3.Surface
 import com.example.ui.CredentialSaveStatus
 import com.example.ui.theme.TvBorderSubtle
 import com.example.ui.theme.TvErrorCrimson
@@ -227,7 +220,7 @@ fun DvrCredentialsSettingsCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                DualSurface(
                     onClick = {
                         onDismissStatus()
                         verifyPasswordInput = ""
@@ -239,33 +232,34 @@ fun DvrCredentialsSettingsCard(
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("settings_edit_credentials_button"),
-                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                    colors = ButtonDefaults.colors(
-                        containerColor = TvPrimary,
-                        contentColor = TvOnPrimary,
-                        focusedContainerColor = Color(0xFF7DD3FC),
-                        focusedContentColor = TvOnPrimary
-                    ),
-                    border = ButtonDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                    ),
-                    scale = ButtonDefaults.scale(focusedScale = 1.02f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Edit",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = TvPrimary,
+                    contentColor = TvOnPrimary,
+                    focusedContainerColor = Color(0xFF7DD3FC),
+                    focusedContentColor = TvOnPrimary,
+                    focusedBorderStroke = BorderStroke(3.dp, Color.White),
+                    focusedScale = 1.02f
+                ) { _, _ ->
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Edit",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                OutlinedButton(
+                DualSurface(
                     onClick = {
                         onDismissStatus()
                         verifyPasswordInput = ""
@@ -277,31 +271,32 @@ fun DvrCredentialsSettingsCard(
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("settings_delete_credentials_button"),
-                    shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                    colors = OutlinedButtonDefaults.colors(
-                        containerColor = TvSurfaceElevated,
-                        contentColor = TvErrorCrimson,
-                        focusedContainerColor = TvErrorCrimson,
-                        focusedContentColor = Color.White
-                    ),
-                    border = OutlinedButtonDefaults.border(
-                        border = Border(BorderStroke(1.dp, TvErrorCrimson.copy(alpha = 0.55f)), shape = RoundedCornerShape(12.dp)),
-                        focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                    ),
-                    scale = OutlinedButtonDefaults.scale(focusedScale = 1.02f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Delete",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = TvSurfaceElevated,
+                    contentColor = TvErrorCrimson,
+                    focusedContainerColor = TvErrorCrimson,
+                    focusedContentColor = Color.White,
+                    borderStroke = BorderStroke(1.dp, TvErrorCrimson.copy(alpha = 0.55f)),
+                    focusedBorderStroke = BorderStroke(3.dp, Color.White),
+                    focusedScale = 1.02f
+                ) { _, _ ->
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Delete",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         } else {
@@ -365,20 +360,16 @@ fun DvrCredentialsSettingsCard(
                 onImeDone = { onSaveCredentials(host, port, username, password) },
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingAction = {
-                    Surface(
+                    DualSurface(
                         onClick = { passwordVisible = !passwordVisible },
                         modifier = Modifier.minimumInteractiveComponentSize(),
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = TvSurfaceVariant,
-                            contentColor = TvTextPrimary,
-                            focusedContainerColor = TvPrimary,
-                            focusedContentColor = TvOnPrimary
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(8.dp))
-                        )
-                    ) {
+                        shape = RoundedCornerShape(8.dp),
+                        containerColor = TvSurfaceVariant,
+                        contentColor = TvTextPrimary,
+                        focusedContainerColor = TvPrimary,
+                        focusedContentColor = TvOnPrimary,
+                        focusedBorderStroke = BorderStroke(2.dp, Color.White)
+                    ) { _, _ ->
                         Box(
                             modifier = Modifier.padding(10.dp),
                             contentAlignment = Alignment.Center
@@ -401,40 +392,41 @@ fun DvrCredentialsSettingsCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                DualSurface(
                     onClick = { onSaveCredentials(host, port, username, password) },
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("settings_save_credentials_button"),
-                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                    colors = ButtonDefaults.colors(
-                        containerColor = TvPrimary,
-                        contentColor = TvOnPrimary,
-                        focusedContainerColor = Color(0xFF7DD3FC),
-                        focusedContentColor = TvOnPrimary
-                    ),
-                    border = ButtonDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                    ),
-                    scale = ButtonDefaults.scale(focusedScale = 1.02f),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isUnlockedForEdit) "Save & Lock" else "Save Credentials",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = TvPrimary,
+                    contentColor = TvOnPrimary,
+                    focusedContainerColor = Color(0xFF7DD3FC),
+                    focusedContentColor = TvOnPrimary,
+                    focusedBorderStroke = BorderStroke(3.dp, Color.White),
+                    focusedScale = 1.02f
+                ) { _, _ ->
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isUnlockedForEdit) "Save & Lock" else "Save Credentials",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 if (isUnlockedForEdit) {
-                    OutlinedButton(
+                    DualSurface(
                         onClick = {
                             host = initialHost
                             port = initialPort
@@ -447,30 +439,31 @@ fun DvrCredentialsSettingsCard(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("settings_cancel_edit_credentials_button"),
-                        shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                        colors = OutlinedButtonDefaults.colors(
-                            containerColor = TvSurfaceElevated,
-                            contentColor = TvTextPrimary,
-                            focusedContainerColor = TvSurfaceVariant,
-                            focusedContentColor = Color.White
-                        ),
-                        border = OutlinedButtonDefaults.border(
-                            border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                            focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                        ),
-                        scale = OutlinedButtonDefaults.scale(focusedScale = 1.02f),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Cancel",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        shape = RoundedCornerShape(12.dp),
+                        containerColor = TvSurfaceElevated,
+                        contentColor = TvTextPrimary,
+                        focusedContainerColor = TvSurfaceVariant,
+                        focusedContentColor = Color.White,
+                        borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+                        focusedBorderStroke = BorderStroke(3.dp, Color.White),
+                        focusedScale = 1.02f
+                    ) { _, _ ->
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
             }
@@ -564,20 +557,16 @@ fun DvrCredentialsSettingsCard(
                             onImeDone = handleConfirmAuth,
                             visualTransformation = if (verifyPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingAction = {
-                                Surface(
+                                DualSurface(
                                     onClick = { verifyPasswordVisible = !verifyPasswordVisible },
                                     modifier = Modifier.minimumInteractiveComponentSize(),
-                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                    colors = ClickableSurfaceDefaults.colors(
-                                        containerColor = TvSurfaceVariant,
-                                        contentColor = TvTextPrimary,
-                                        focusedContainerColor = TvPrimary,
-                                        focusedContentColor = TvOnPrimary
-                                    ),
-                                    border = ClickableSurfaceDefaults.border(
-                                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(8.dp))
-                                    )
-                                ) {
+                                    shape = RoundedCornerShape(8.dp),
+                                    containerColor = TvSurfaceVariant,
+                                    contentColor = TvTextPrimary,
+                                    focusedContainerColor = TvPrimary,
+                                    focusedContentColor = TvOnPrimary,
+                                    focusedBorderStroke = BorderStroke(2.dp, Color.White)
+                                ) { _, _ ->
                                     Box(
                                         modifier = Modifier.padding(8.dp),
                                         contentAlignment = Alignment.Center
@@ -604,31 +593,28 @@ fun DvrCredentialsSettingsCard(
                 }
             },
             confirmButton = {
-                Button(
+                DualSurface(
                     onClick = handleConfirmAuth,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("settings_verify_confirm_button"),
-                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                    colors = ButtonDefaults.colors(
-                        containerColor = if (isDeleteAction) TvErrorCrimson else TvPrimary,
-                        contentColor = if (isDeleteAction) Color.White else TvOnPrimary,
-                        focusedContainerColor = if (isDeleteAction) Color(0xFFFB7185) else Color(0xFF7DD3FC),
-                        focusedContentColor = if (isDeleteAction) Color.White else TvOnPrimary
-                    ),
-                    border = ButtonDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(10.dp))
-                    )
-                ) {
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = if (isDeleteAction) TvErrorCrimson else TvPrimary,
+                    contentColor = if (isDeleteAction) Color.White else TvOnPrimary,
+                    focusedContainerColor = if (isDeleteAction) Color(0xFFFB7185) else Color(0xFF7DD3FC),
+                    focusedContentColor = if (isDeleteAction) Color.White else TvOnPrimary,
+                    focusedBorderStroke = BorderStroke(2.5.dp, Color.White)
+                ) { _, _ ->
                     Text(
                         text = if (isDeleteAction) "Verify & Delete" else "Unlock & Edit",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
             },
             dismissButton = {
-                OutlinedButton(
+                DualSurface(
                     onClick = {
                         pendingAuthAction = null
                         verifyPasswordInput = ""
@@ -637,21 +623,18 @@ fun DvrCredentialsSettingsCard(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("settings_verify_cancel_button"),
-                    shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                    colors = OutlinedButtonDefaults.colors(
-                        containerColor = TvSurfaceElevated,
-                        contentColor = TvTextPrimary,
-                        focusedContainerColor = TvSurfaceVariant,
-                        focusedContentColor = Color.White
-                    ),
-                    border = OutlinedButtonDefaults.border(
-                        border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(10.dp)),
-                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(10.dp))
-                    )
-                ) {
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = TvSurfaceElevated,
+                    contentColor = TvTextPrimary,
+                    focusedContainerColor = TvSurfaceVariant,
+                    focusedContentColor = Color.White,
+                    borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+                    focusedBorderStroke = BorderStroke(2.5.dp, Color.White)
+                ) { _, _ ->
                     Text(
                         text = "Cancel",
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
             }

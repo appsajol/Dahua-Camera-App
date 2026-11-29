@@ -103,9 +103,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import com.example.R
 import com.example.data.AddDeviceMode
 import com.example.data.ConnectionUiState
@@ -113,6 +110,7 @@ import com.example.data.DiscoveredLanDevice
 import com.example.data.DvrConnectionConfig
 import com.example.data.LanScanState
 import com.example.ui.LoginFormState
+import com.example.ui.components.DualSurface
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
 import com.example.ui.components.TvIconButton
@@ -716,23 +714,19 @@ private fun AddDeviceFormContent(
         )
 
         // Add Mode Card (matches screenshot top row)
-        Surface(
+        DualSurface(
             onClick = onToggleAddMode,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("add_mode_row"),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurface,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceElevated,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvBorderSubtle.copy(alpha = 0.45f)), shape = RoundedCornerShape(10.dp)),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(10.dp))
-            )
-        ) {
+            shape = RoundedCornerShape(10.dp),
+            containerColor = TvSurface,
+            contentColor = TvTextPrimary,
+            focusedContainerColor = TvSurfaceElevated,
+            focusedContentColor = Color.White,
+            borderStroke = BorderStroke(1.dp, TvBorderSubtle.copy(alpha = 0.45f)),
+            focusedBorderStroke = BorderStroke(3.dp, Color.White)
+        ) { _, _ ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -880,23 +874,19 @@ private fun AddDeviceFormContent(
         }
 
         // Expandable Stream & Cross-Network Ports Row
-        Surface(
+        DualSurface(
             onClick = { showStreamOptions = !showStreamOptions },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("stream_options_toggle"),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurface,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceElevated,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvBorderSubtle.copy(alpha = 0.45f)), shape = RoundedCornerShape(10.dp)),
-                focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(10.dp))
-            )
-        ) {
+            shape = RoundedCornerShape(10.dp),
+            containerColor = TvSurface,
+            contentColor = TvTextPrimary,
+            focusedContainerColor = TvSurfaceElevated,
+            focusedContentColor = Color.White,
+            borderStroke = BorderStroke(1.dp, TvBorderSubtle.copy(alpha = 0.45f)),
+            focusedBorderStroke = BorderStroke(3.dp, Color.White)
+        ) { _, _ ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1038,24 +1028,20 @@ private fun LocalNetworkScanSection(
             .background(TvSurface)
             .border(1.dp, TvBorderSubtle.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
     ) {
-        Surface(
+        DualSurface(
             onClick = {
                 if (lanScanState.isScanning) onStopScan() else onStartScan()
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("scan_lan_button"),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurface,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceElevated,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(10.dp))
-            )
-        ) {
+            shape = RoundedCornerShape(10.dp),
+            containerColor = TvSurface,
+            contentColor = TvTextPrimary,
+            focusedContainerColor = TvSurfaceElevated,
+            focusedContentColor = Color.White,
+            focusedBorderStroke = BorderStroke(3.dp, Color.White)
+        ) { _, _ ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1159,26 +1145,19 @@ private fun LocalNetworkScanSection(
 
                 lanScanState.devices.forEach { device ->
                     val isSelected = selectedHost.trim() == device.ip
-                    Surface(
+                    DualSurface(
                         onClick = { onSelectDevice(device) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("discovered_device_${device.ip}"),
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = if (isSelected) TvPrimaryContainer.copy(alpha = 0.55f) else TvSurfaceElevated,
-                            contentColor = TvTextPrimary,
-                            focusedContainerColor = TvSurfaceVariant,
-                            focusedContentColor = Color.White
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            border = Border(
-                                BorderStroke(1.dp, if (isSelected) TvPrimary else TvBorderSubtle),
-                                shape = RoundedCornerShape(10.dp)
-                            ),
-                            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(10.dp))
-                        )
-                    ) {
+                        shape = RoundedCornerShape(10.dp),
+                        containerColor = if (isSelected) TvPrimaryContainer.copy(alpha = 0.55f) else TvSurfaceElevated,
+                        contentColor = TvTextPrimary,
+                        focusedContainerColor = TvSurfaceVariant,
+                        focusedContentColor = Color.White,
+                        borderStroke = BorderStroke(1.dp, if (isSelected) TvPrimary else TvBorderSubtle),
+                        focusedBorderStroke = BorderStroke(3.dp, Color.White)
+                    ) { _, _ ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1453,23 +1432,19 @@ private fun SavedDvrProfileCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
+        DualSurface(
             onClick = onConnect,
             onLongClick = onEdit,
             modifier = Modifier.weight(1f),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurfaceElevated,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceVariant,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
-        ) {
+            shape = RoundedCornerShape(12.dp),
+            containerColor = TvSurfaceElevated,
+            contentColor = TvTextPrimary,
+            focusedContainerColor = TvSurfaceVariant,
+            focusedContentColor = Color.White,
+            borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+            focusedBorderStroke = BorderStroke(3.dp, Color.White),
+            focusedScale = 1.02f
+        ) { _, _ ->
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Text(
                     text = profile.displayTitle,
@@ -1488,20 +1463,16 @@ private fun SavedDvrProfileCard(
             }
         }
 
-        Surface(
+        DualSurface(
             onClick = onEdit,
             modifier = Modifier.minimumInteractiveComponentSize(),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurfaceElevated,
-                contentColor = TvTextSecondary,
-                focusedContainerColor = TvPrimary,
-                focusedContentColor = Color(0xFF041B29)
-            ),
-            border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(12.dp))
-            )
-        ) {
+            shape = RoundedCornerShape(12.dp),
+            containerColor = TvSurfaceElevated,
+            contentColor = TvTextSecondary,
+            focusedContainerColor = TvPrimary,
+            focusedContentColor = Color(0xFF041B29),
+            focusedBorderStroke = BorderStroke(2.5.dp, Color.White)
+        ) { _, _ ->
             Box(
                 modifier = Modifier.padding(12.dp),
                 contentAlignment = Alignment.Center
@@ -1514,20 +1485,16 @@ private fun SavedDvrProfileCard(
             }
         }
 
-        Surface(
+        DualSurface(
             onClick = onDelete,
             modifier = Modifier.minimumInteractiveComponentSize(),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurfaceElevated,
-                contentColor = TvTextSecondary,
-                focusedContainerColor = TvErrorCrimson,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(12.dp))
-            )
-        ) {
+            shape = RoundedCornerShape(12.dp),
+            containerColor = TvSurfaceElevated,
+            contentColor = TvTextSecondary,
+            focusedContainerColor = TvErrorCrimson,
+            focusedContentColor = Color.White,
+            focusedBorderStroke = BorderStroke(2.5.dp, Color.White)
+        ) { _, _ ->
             Box(
                 modifier = Modifier.padding(12.dp),
                 contentAlignment = Alignment.Center

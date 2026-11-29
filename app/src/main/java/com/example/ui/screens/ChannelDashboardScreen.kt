@@ -116,9 +116,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -134,6 +131,7 @@ import com.example.data.MotionAlertEvent
 import com.example.data.QuadSplitCount
 import com.example.data.StreamQuality
 import com.example.data.VideoScaleMode
+import com.example.ui.components.DualSurface
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
 import com.example.ui.components.TvIconButton
@@ -1173,23 +1171,19 @@ private fun HomeLiveTabContent(
 
                             if (filteredChannels.size > 8) {
                                 item(span = { GridItemSpan(columnsCount) }) {
-                                    Surface(
+                                    DualSurface(
                                         onClick = { isDeviceExpanded = !isDeviceExpanded },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("show_more_channels_button"),
-                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                                        colors = ClickableSurfaceDefaults.colors(
-                                            containerColor = TvSurface,
-                                            contentColor = TvTextSecondary,
-                                            focusedContainerColor = TvPrimary,
-                                            focusedContentColor = TvOnPrimary
-                                        ),
-                                        border = ClickableSurfaceDefaults.border(
-                                            border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                                            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                                        )
-                                    ) {
+                                        shape = RoundedCornerShape(12.dp),
+                                        containerColor = TvSurface,
+                                        contentColor = TvTextSecondary,
+                                        focusedContainerColor = TvPrimary,
+                                        focusedContentColor = TvOnPrimary,
+                                        borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+                                        focusedBorderStroke = BorderStroke(3.dp, Color.White)
+                                    ) { _, _ ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1254,27 +1248,20 @@ private fun TvRailTabButton(
     showBadge: Boolean = false,
     accentColor: Color? = null
 ) {
-    Surface(
+    DualSurface(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) TvPrimaryContainer else Color.Transparent,
-            contentColor = accentColor ?: if (selected) TvPrimary else TvTextSecondary,
-            focusedContainerColor = TvPrimary,
-            focusedContentColor = TvOnPrimary
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(if (selected) 1.5.dp else 0.dp, if (selected) TvPrimary else Color.Transparent),
-                shape = RoundedCornerShape(12.dp)
-            ),
-            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(12.dp))
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
-    ) {
+        shape = RoundedCornerShape(12.dp),
+        containerColor = if (selected) TvPrimaryContainer else Color.Transparent,
+        contentColor = accentColor ?: if (selected) TvPrimary else TvTextSecondary,
+        focusedContainerColor = TvPrimary,
+        focusedContentColor = TvOnPrimary,
+        borderStroke = if (selected) BorderStroke(1.5.dp, TvPrimary) else null,
+        focusedBorderStroke = BorderStroke(3.dp, Color.White),
+        focusedScale = 1.06f
+    ) { _, _ ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1325,36 +1312,28 @@ private fun ChannelThumbnailTile(
     var isFocused by remember { mutableStateOf(false) }
 
     Column(modifier = modifier) {
-        Surface(
+        DualSurface(
             onClick = onClick,
             onLongClick = onToggleFavorite,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged {
-                    if (isFocused != it.isFocused) {
-                        isFocused = it.isFocused
-                        onFocused(it.isFocused)
-                    }
-                },
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0xFF070C16),
-                contentColor = Color.White,
-                focusedContainerColor = TvPrimaryContainer,
-                focusedContentColor = Color.White
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            containerColor = Color(0xFF070C16),
+            contentColor = Color.White,
+            focusedContainerColor = TvPrimaryContainer,
+            focusedContentColor = Color.White,
+            borderStroke = BorderStroke(
+                width = if (hasActiveMotion) 2.dp else 1.dp,
+                color = if (hasActiveMotion) TvWarningAmber else TvBorderSubtle.copy(alpha = 0.65f)
             ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(
-                    BorderStroke(
-                        width = if (hasActiveMotion) 2.dp else 1.dp,
-                        color = if (hasActiveMotion) TvWarningAmber else TvBorderSubtle.copy(alpha = 0.65f)
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ),
-                focusedBorder = Border(BorderStroke(3.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
-        ) {
+            focusedBorderStroke = BorderStroke(3.5.dp, Color.White),
+            focusedScale = 1.04f,
+            onFocusChange = { focused ->
+                if (isFocused != focused) {
+                    isFocused = focused
+                    onFocused(focused)
+                }
+            }
+        ) { _, _ ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1659,26 +1638,22 @@ private fun QuadStreamTile(
     var isFocused by remember { mutableStateOf(false) }
     val cornerShape = RoundedCornerShape(if (isImmersive) 6.dp else 12.dp)
 
-    Surface(
+    DualSurface(
         onClick = onClick,
         onLongClick = onToggleAudio,
-        modifier = modifier.onFocusChanged { isFocused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(shape = cornerShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Black,
-            contentColor = TvTextPrimary,
-            focusedContainerColor = Color.Black,
-            focusedContentColor = Color.White
+        modifier = modifier,
+        shape = cornerShape,
+        containerColor = Color.Black,
+        contentColor = TvTextPrimary,
+        focusedContainerColor = Color.Black,
+        focusedContentColor = Color.White,
+        borderStroke = BorderStroke(
+            if (hasActiveMotion) 2.dp else 1.dp,
+            if (hasActiveMotion) TvWarningAmber else TvBorderSubtle
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(if (hasActiveMotion) 2.dp else 1.dp, if (hasActiveMotion) TvWarningAmber else TvBorderSubtle),
-                shape = cornerShape
-            ),
-            focusedBorder = Border(BorderStroke(3.5.dp, Color.White), shape = cornerShape)
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
-    ) {
+        focusedBorderStroke = BorderStroke(3.5.dp, Color.White),
+        onFocusChange = { isFocused = it }
+    ) { _, _ ->
         Box(modifier = Modifier.fillMaxSize()) {
             RtspVideoSurface(
                 rtspUrl = channel.streamUrl(quality),

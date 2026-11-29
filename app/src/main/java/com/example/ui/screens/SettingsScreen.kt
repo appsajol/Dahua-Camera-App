@@ -67,14 +67,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import com.example.data.AppSettings
 import com.example.data.CameraChannel
 import com.example.data.CameraLightMode
 import com.example.data.MotionSensitivity
 import com.example.ui.components.CameraLightSettingsCard
+import com.example.ui.components.DualSurface
 import com.example.ui.components.EmergencyWhistleSettingsCard
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
@@ -452,23 +450,19 @@ private fun NotificationsSettingsCard(
             modifier = Modifier.testTag("detect_general_motion_toggle")
         )
 
-        Surface(
+        DualSurface(
             onClick = onCycleAlertCooldown,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("alert_cooldown_button"),
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = TvSurfaceElevated,
-                contentColor = TvTextPrimary,
-                focusedContainerColor = TvSurfaceVariant,
-                focusedContentColor = Color.White
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
-            )
-        ) {
+            shape = RoundedCornerShape(12.dp),
+            containerColor = TvSurfaceElevated,
+            contentColor = TvTextPrimary,
+            focusedContainerColor = TvSurfaceVariant,
+            focusedContentColor = Color.White,
+            borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+            focusedBorderStroke = BorderStroke(3.dp, Color.White)
+        ) { _, _ ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -547,24 +541,17 @@ private fun SettingsToggleRow(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    DualSurface(
         onClick = onToggle,
         modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = TvSurfaceElevated,
-            contentColor = TvTextPrimary,
-            focusedContainerColor = TvSurfaceVariant,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(1.dp, if (checked) TvPrimary.copy(alpha = 0.5f) else TvBorderSubtle),
-                shape = RoundedCornerShape(12.dp)
-            ),
-            focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
-        )
-    ) {
+        shape = RoundedCornerShape(12.dp),
+        containerColor = TvSurfaceElevated,
+        contentColor = TvTextPrimary,
+        focusedContainerColor = TvSurfaceVariant,
+        focusedContentColor = Color.White,
+        borderStroke = BorderStroke(1.dp, if (checked) TvPrimary.copy(alpha = 0.5f) else TvBorderSubtle),
+        focusedBorderStroke = BorderStroke(3.dp, Color.White)
+    ) { _, _ ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()

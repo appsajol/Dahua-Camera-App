@@ -106,10 +106,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.LocalContentColor as TvLocalContentColor
-import androidx.tv.material3.Surface
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.CameraLightMode
@@ -118,6 +114,7 @@ import com.example.data.PtzCommand
 import com.example.data.StreamQuality
 import com.example.data.VideoScaleMode
 import com.example.ui.components.CameraLightModeGroups
+import com.example.ui.components.DualSurface
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
 import com.example.ui.components.lightModeAccentColor
@@ -764,48 +761,38 @@ fun LiveStreamScreen(
                     ) {
                         items(channels, key = { it.channelNumber }) { channel ->
                             val isSelected = channel.channelNumber == currentChannel.channelNumber
-                            Surface(
+                            DualSurface(
                                 onClick = {
                                     activeChannelNumber = channel.channelNumber
                                     isPaused = false
                                     scheduleAutoHide()
                                 },
                                 modifier = Modifier.minimumInteractiveComponentSize(),
-                                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = if (isSelected) Color(0xFF0C4A6E) else Color(0xFF142033),
-                                    contentColor = if (isSelected) Color(0xFFBAE6FD) else TvTextPrimary,
-                                    focusedContainerColor = TvPrimary,
-                                    focusedContentColor = TvOnPrimary
-                                ),
-                                border = ClickableSurfaceDefaults.border(
-                                    border = Border(
-                                        BorderStroke(1.5.dp, if (isSelected) TvPrimary else Color(0xFF475569)),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ),
-                                    focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                                ),
-                                scale = ClickableSurfaceDefaults.scale(focusedScale = if (isLargeHud) 1.07f else 1.05f)
-                            ) {
-                                val resolvedColor = TvLocalContentColor.current
-                                CompositionLocalProvider(LocalContentColor provides resolvedColor) {
-                                    Text(
-                                        text = "CH ${channel.channelNumber.toString().padStart(2, '0')}  ${channel.name}",
-                                        color = resolvedColor,
-                                        style = if (isLargeHud) {
-                                            MaterialTheme.typography.labelLarge.copy(
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        } else {
-                                            MaterialTheme.typography.labelLarge
-                                        },
-                                        modifier = Modifier.padding(
-                                            horizontal = if (isLargeHud) 16.dp else 14.dp,
-                                            vertical = if (isLargeHud) 11.dp else 9.dp
+                                shape = RoundedCornerShape(12.dp),
+                                containerColor = if (isSelected) Color(0xFF0C4A6E) else Color(0xFF142033),
+                                contentColor = if (isSelected) Color(0xFFBAE6FD) else TvTextPrimary,
+                                focusedContainerColor = TvPrimary,
+                                focusedContentColor = TvOnPrimary,
+                                borderStroke = BorderStroke(1.5.dp, if (isSelected) TvPrimary else Color(0xFF475569)),
+                                focusedBorderStroke = BorderStroke(3.dp, Color.White),
+                                focusedScale = if (isLargeHud) 1.07f else 1.05f
+                            ) { _, resolvedColor ->
+                                Text(
+                                    text = "CH ${channel.channelNumber.toString().padStart(2, '0')}  ${channel.name}",
+                                    color = resolvedColor,
+                                    style = if (isLargeHud) {
+                                        MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
                                         )
+                                    } else {
+                                        MaterialTheme.typography.labelLarge
+                                    },
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isLargeHud) 16.dp else 14.dp,
+                                        vertical = if (isLargeHud) 11.dp else 9.dp
                                     )
-                                }
+                                )
                             }
                         }
                     }
@@ -888,24 +875,19 @@ private fun PtzButton(
     description: String,
     onClick: () -> Unit
 ) {
-    Surface(
+    DualSurface(
         onClick = onClick,
         modifier = Modifier.size(48.dp),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = TvSurfaceElevated,
-            contentColor = TvTextPrimary,
-            focusedContainerColor = TvPrimary,
-            focusedContentColor = TvOnPrimary
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-            focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f)
-    ) {
+        shape = RoundedCornerShape(12.dp),
+        containerColor = TvSurfaceElevated,
+        contentColor = TvTextPrimary,
+        focusedContainerColor = TvPrimary,
+        focusedContentColor = TvOnPrimary,
+        borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+        focusedBorderStroke = BorderStroke(3.dp, Color.White),
+        focusedScale = 1.08f
+    ) { _, resolvedColor ->
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            val resolvedColor = TvLocalContentColor.current
             Icon(
                 imageVector = icon,
                 contentDescription = description,
