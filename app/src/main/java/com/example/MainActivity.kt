@@ -268,6 +268,7 @@ fun CamDeckTvApp(
                     onToggleQuality = viewModel::toggleGlobalQuality,
                     onPrevQuadPage = { viewModel.prevQuadPage(session?.channels?.size ?: 0) },
                     onNextQuadPage = { viewModel.nextQuadPage(session?.channels?.size ?: 0) },
+                    onTogglePinQuadMenu = viewModel::togglePinQuadMenu,
                     onRefresh = viewModel::refreshChannels,
                     onDisconnect = {
                         viewModel.disconnect()

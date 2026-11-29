@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -32,11 +33,13 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,13 +82,25 @@ import com.example.ui.theme.TvErrorCrimson
 import com.example.ui.theme.TvLiveEmerald
 import com.example.ui.theme.TvOnPrimary
 import com.example.ui.theme.TvPrimary
-import com.example.ui.theme.TvPrimaryContainer
 import com.example.ui.theme.TvSurface
 import com.example.ui.theme.TvSurfaceElevated
 import com.example.ui.theme.TvSurfaceVariant
 import com.example.ui.theme.TvTextMuted
 import com.example.ui.theme.TvTextPrimary
 import com.example.ui.theme.TvTextSecondary
+
+private enum class CredentialVaultAction {
+    EDIT,
+    DELETE
+}
+
+internal fun verifyDvrCredentialPassword(enteredPassword: String, savedPassword: String): Boolean {
+    return if (savedPassword.isEmpty()) {
+        enteredPassword.isEmpty()
+    } else {
+        enteredPassword == savedPassword
+    }
+}
 
 @Composable
 fun DvrCredentialsSettingsCard(
@@ -94,17 +109,30 @@ fun DvrCredentialsSettingsCard(
     initialUsername: String,
     initialPassword: String,
     saveStatus: CredentialSaveStatus?,
-    firstFieldFocusRequester: FocusRequester,
     onSaveCredentials: (host: String, port: String, username: String, password: String) -> Unit,
     onClearCredentials: () -> Unit,
     onDismissStatus: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasSavedCredentials = initialHost.isNotBlank()
+
     var host by remember(initialHost) { mutableStateOf(initialHost) }
     var port by remember(initialPort) { mutableStateOf(initialPort) }
     var username by remember(initialUsername) { mutableStateOf(initialUsername) }
     var password by remember(initialPassword) { mutableStateOf(initialPassword) }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    var isUnlockedForEdit by remember(hasSavedCredentials) { mutableStateOf(false) }
+    var pendingAuthAction by remember { mutableStateOf<CredentialVaultAction?>(null) }
+    var verifyPasswordInput by remember { mutableStateOf("") }
+    var verifyPasswordVisible by remember { mutableStateOf(false) }
+    var verifyPasswordError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(saveStatus) {
+        if (saveStatus is CredentialSaveStatus.Saved && initialHost.isNotBlank()) {
+            isUnlockedForEdit = false
+        }
+    }
 
     val focusManager = LocalFocusManager.current
 
@@ -130,7 +158,11 @@ fun DvrCredentialsSettingsCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Saved securely in DataStore with Android Keystore AES-256 encryption",
+                    text = if (hasSavedCredentials && !isUnlockedForEdit) {
+                        "Locked in Android Keystore AES-256 encrypted storage"
+                    } else {
+                        "Saved securely in DataStore with Android Keystore AES-256 encryption"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = TvTextSecondary
                 )
@@ -151,7 +183,7 @@ fun DvrCredentialsSettingsCard(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Encrypted",
+                    text = if (hasSavedCredentials && !isUnlockedForEdit) "Locked" else "Encrypted",
                     style = MaterialTheme.typography.labelSmall,
                     color = TvLiveEmerald,
                     fontWeight = FontWeight.SemiBold
@@ -159,222 +191,527 @@ fun DvrCredentialsSettingsCard(
             }
         }
 
-        TvSettingsCredentialField(
-            label = "DVR IP Address / Domain",
-            value = host,
-            onValueChange = {
-                host = it
-                onDismissStatus()
-            },
-            placeholder = "e.g. 192.168.1.108 or cam.ddns.net",
-            icon = Icons.Rounded.Router,
-            keyboardType = KeyboardType.Uri,
-            imeAction = ImeAction.Next,
-            onImeNext = { focusManager.moveFocus(FocusDirection.Down) },
-            modifier = Modifier
-                .focusRequester(firstFieldFocusRequester)
-                .testTag("settings_dvr_ip_input")
-        )
+        if (hasSavedCredentials && !isUnlockedForEdit) {
+            // Compact encrypted vault summary (hides form fields & prevents auto-keyboard)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TvSurfaceElevated)
+                    .border(1.dp, TvBorderSubtle.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "DVR: $initialHost:$initialPort",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TvTextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Username: $initialUsername  •  Password: ••••••••",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvTextSecondary
+                )
+                Text(
+                    text = "DVR password verification required to Edit or Delete",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TvTextMuted
+                )
+            }
 
-        TvSettingsCredentialField(
-            label = "Port",
-            value = port,
-            onValueChange = { filtered ->
-                port = filtered.filter { it.isDigit() }.take(5)
-                onDismissStatus()
-            },
-            placeholder = "37777 (or 554 for RTSP)",
-            icon = Icons.Rounded.Dns,
-            keyboardType = KeyboardType.Number,
-            imeAction = ImeAction.Next,
-            onImeNext = { focusManager.moveFocus(FocusDirection.Down) },
-            modifier = Modifier.testTag("settings_dvr_port_input")
-        )
+            CredentialStatusBanner(saveStatus = saveStatus)
 
-        TvSettingsCredentialField(
-            label = "Username",
-            value = username,
-            onValueChange = {
-                username = it
-                onDismissStatus()
-            },
-            placeholder = "admin",
-            icon = Icons.Rounded.Person,
-            keyboardType = KeyboardType.Text,
-            imeAction = ImeAction.Next,
-            onImeNext = { focusManager.moveFocus(FocusDirection.Down) },
-            modifier = Modifier.testTag("settings_dvr_username_input")
-        )
-
-        TvSettingsCredentialField(
-            label = "Password",
-            value = password,
-            onValueChange = {
-                password = it
-                onDismissStatus()
-            },
-            placeholder = "Enter DVR password",
-            icon = Icons.Rounded.Key,
-            keyboardType = KeyboardType.Password,
-            imeAction = ImeAction.Done,
-            onImeDone = { onSaveCredentials(host, port, username, password) },
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingAction = {
-                Surface(
-                    onClick = { passwordVisible = !passwordVisible },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = TvSurfaceVariant,
-                        contentColor = TvTextPrimary,
-                        focusedContainerColor = TvPrimary,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        onDismissStatus()
+                        verifyPasswordInput = ""
+                        verifyPasswordVisible = false
+                        verifyPasswordError = null
+                        pendingAuthAction = CredentialVaultAction.EDIT
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_edit_credentials_button"),
+                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
+                    colors = ButtonDefaults.colors(
+                        containerColor = TvPrimary,
+                        contentColor = TvOnPrimary,
+                        focusedContainerColor = Color(0xFF7DD3FC),
                         focusedContentColor = TvOnPrimary
                     ),
-                    border = ClickableSurfaceDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(8.dp))
-                    )
+                    border = ButtonDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
+                    ),
+                    scale = ButtonDefaults.scale(focusedScale = 1.02f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.padding(10.dp),
-                        contentAlignment = Alignment.Center
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Edit",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onDismissStatus()
+                        verifyPasswordInput = ""
+                        verifyPasswordVisible = false
+                        verifyPasswordError = null
+                        pendingAuthAction = CredentialVaultAction.DELETE
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_delete_credentials_button"),
+                    shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
+                    colors = OutlinedButtonDefaults.colors(
+                        containerColor = TvSurfaceElevated,
+                        contentColor = TvErrorCrimson,
+                        focusedContainerColor = TvErrorCrimson,
+                        focusedContentColor = Color.White
+                    ),
+                    border = OutlinedButtonDefaults.border(
+                        border = Border(BorderStroke(1.dp, TvErrorCrimson.copy(alpha = 0.55f)), shape = RoundedCornerShape(12.dp)),
+                        focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
+                    ),
+                    scale = OutlinedButtonDefaults.scale(focusedScale = 1.02f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Delete",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        } else {
+            // Initial setup OR unlocked after password verification
+            TvSettingsCredentialField(
+                label = "DVR IP Address / Domain",
+                value = host,
+                onValueChange = {
+                    host = it
+                    onDismissStatus()
+                },
+                placeholder = "e.g. 192.168.1.108 or cam.ddns.net",
+                icon = Icons.Rounded.Router,
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Next,
+                onImeNext = { focusManager.moveFocus(FocusDirection.Down) },
+                modifier = Modifier.testTag("settings_dvr_ip_input")
+            )
+
+            TvSettingsCredentialField(
+                label = "Port",
+                value = port,
+                onValueChange = { filtered ->
+                    port = filtered.filter { it.isDigit() }.take(5)
+                    onDismissStatus()
+                },
+                placeholder = "37777 (or 554 for RTSP)",
+                icon = Icons.Rounded.Dns,
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Next,
+                onImeNext = { focusManager.moveFocus(FocusDirection.Down) },
+                modifier = Modifier.testTag("settings_dvr_port_input")
+            )
+
+            TvSettingsCredentialField(
+                label = "Username",
+                value = username,
+                onValueChange = {
+                    username = it
+                    onDismissStatus()
+                },
+                placeholder = "admin",
+                icon = Icons.Rounded.Person,
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Next,
+                onImeNext = { focusManager.moveFocus(FocusDirection.Down) },
+                modifier = Modifier.testTag("settings_dvr_username_input")
+            )
+
+            TvSettingsCredentialField(
+                label = "Password",
+                value = password,
+                onValueChange = {
+                    password = it
+                    onDismissStatus()
+                },
+                placeholder = "Enter DVR password",
+                icon = Icons.Rounded.Key,
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+                onImeDone = { onSaveCredentials(host, port, username, password) },
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingAction = {
+                    Surface(
+                        onClick = { passwordVisible = !passwordVisible },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = TvSurfaceVariant,
+                            contentColor = TvTextPrimary,
+                            focusedContainerColor = TvPrimary,
+                            focusedContentColor = TvOnPrimary
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(8.dp))
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("settings_dvr_password_input")
+            )
+
+            CredentialStatusBanner(saveStatus = saveStatus)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { onSaveCredentials(host, port, username, password) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_save_credentials_button"),
+                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
+                    colors = ButtonDefaults.colors(
+                        containerColor = TvPrimary,
+                        contentColor = TvOnPrimary,
+                        focusedContainerColor = Color(0xFF7DD3FC),
+                        focusedContentColor = TvOnPrimary
+                    ),
+                    border = ButtonDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
+                    ),
+                    scale = ButtonDefaults.scale(focusedScale = 1.02f),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isUnlockedForEdit) "Save & Lock" else "Save Credentials",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (isUnlockedForEdit) {
+                    OutlinedButton(
+                        onClick = {
+                            host = initialHost
+                            port = initialPort
+                            username = initialUsername
+                            password = initialPassword
+                            passwordVisible = false
+                            isUnlockedForEdit = false
+                            onDismissStatus()
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_cancel_edit_credentials_button"),
+                        shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
+                        colors = OutlinedButtonDefaults.colors(
+                            containerColor = TvSurfaceElevated,
+                            contentColor = TvTextPrimary,
+                            focusedContainerColor = TvSurfaceVariant,
+                            focusedContentColor = Color.White
+                        ),
+                        border = OutlinedButtonDefaults.border(
+                            border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
+                            focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
+                        ),
+                        scale = OutlinedButtonDefaults.scale(focusedScale = 1.02f),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                     ) {
                         Icon(
-                            imageVector = if (passwordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                    }
-                }
-            },
-            modifier = Modifier.testTag("settings_dvr_password_input")
-        )
-
-        AnimatedVisibility(visible = saveStatus != null) {
-            when (saveStatus) {
-                is CredentialSaveStatus.Saved -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(TvLiveEmerald.copy(alpha = 0.16f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = TvLiveEmerald,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = saveStatus.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvTextPrimary
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
+            }
+        }
+    }
 
-                is CredentialSaveStatus.Error -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(TvErrorCrimson.copy(alpha = 0.16f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = TvErrorCrimson,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = saveStatus.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvTextPrimary
-                        )
-                    }
+    val currentAction = pendingAuthAction
+    if (currentAction != null) {
+        val isDeleteAction = currentAction == CredentialVaultAction.DELETE
+        val handleConfirmAuth: () -> Unit = {
+            if (verifyDvrCredentialPassword(verifyPasswordInput, initialPassword)) {
+                pendingAuthAction = null
+                verifyPasswordInput = ""
+                verifyPasswordError = null
+                if (isDeleteAction) {
+                    host = ""
+                    password = ""
+                    isUnlockedForEdit = false
+                    onClearCredentials()
+                } else {
+                    host = initialHost
+                    port = initialPort
+                    username = initialUsername
+                    password = initialPassword
+                    passwordVisible = false
+                    isUnlockedForEdit = true
+                    onDismissStatus()
                 }
-
-                null -> Unit
+            } else {
+                verifyPasswordError = "Incorrect DVR password. Please try again."
             }
         }
 
-        // TV Compose Buttons: Save Credentials + Clear Saved
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = { onSaveCredentials(host, port, username, password) },
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag("settings_save_credentials_button"),
-                shape = ButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                colors = ButtonDefaults.colors(
-                    containerColor = TvPrimary,
-                    contentColor = TvOnPrimary,
-                    focusedContainerColor = Color(0xFF7DD3FC),
-                    focusedContentColor = TvOnPrimary
-                ),
-                border = ButtonDefaults.border(
-                    focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                ),
-                scale = ButtonDefaults.scale(focusedScale = 1.02f),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
-            ) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingAuthAction = null
+                verifyPasswordInput = ""
+                verifyPasswordError = null
+            },
+            containerColor = TvSurface,
+            titleContentColor = TvTextPrimary,
+            textContentColor = TvTextSecondary,
+            icon = {
                 Icon(
-                    imageVector = Icons.Rounded.Save,
+                    imageVector = if (isDeleteAction) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    tint = if (isDeleteAction) TvErrorCrimson else TvPrimary
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+            },
+            title = {
                 Text(
-                    text = "Save Credentials",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
+                    text = if (isDeleteAction) {
+                        "Verify DVR Password to Delete"
+                    } else {
+                        "Verify DVR Password to Edit"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (initialPassword.isEmpty()) {
+                            if (isDeleteAction) {
+                                "No DVR password was set on this saved entry. Confirm to permanently delete saved DVR credentials."
+                            } else {
+                                "No DVR password was set on this saved entry. Confirm to unlock and edit credentials."
+                            }
+                        } else if (isDeleteAction) {
+                            "Enter your current DVR password to permanently remove saved credentials from encrypted storage."
+                        } else {
+                            "Enter your current DVR password to unlock and edit saved credentials."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextSecondary
+                    )
+
+                    if (initialPassword.isNotEmpty()) {
+                        TvSettingsCredentialField(
+                            label = "Current DVR Password",
+                            value = verifyPasswordInput,
+                            onValueChange = {
+                                verifyPasswordInput = it
+                                verifyPasswordError = null
+                            },
+                            placeholder = "Enter DVR password",
+                            icon = Icons.Rounded.Key,
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                            onImeDone = handleConfirmAuth,
+                            visualTransformation = if (verifyPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingAction = {
+                                Surface(
+                                    onClick = { verifyPasswordVisible = !verifyPasswordVisible },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = TvSurfaceVariant,
+                                        contentColor = TvTextPrimary,
+                                        focusedContainerColor = TvPrimary,
+                                        focusedContentColor = TvOnPrimary
+                                    ),
+                                    border = ClickableSurfaceDefaults.border(
+                                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(8.dp))
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (verifyPasswordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                            contentDescription = if (verifyPasswordVisible) "Hide password" else "Show password",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_verify_dvr_password_input")
+                        )
+                    }
+
+                    if (verifyPasswordError != null) {
+                        Text(
+                            text = verifyPasswordError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvErrorCrimson
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = handleConfirmAuth,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_verify_confirm_button"),
+                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (isDeleteAction) TvErrorCrimson else TvPrimary,
+                        contentColor = if (isDeleteAction) Color.White else TvOnPrimary,
+                        focusedContainerColor = if (isDeleteAction) Color(0xFFFB7185) else Color(0xFF7DD3FC),
+                        focusedContentColor = if (isDeleteAction) Color.White else TvOnPrimary
+                    ),
+                    border = ButtonDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(10.dp))
+                    )
+                ) {
+                    Text(
+                        text = if (isDeleteAction) "Verify & Delete" else "Unlock & Edit",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        pendingAuthAction = null
+                        verifyPasswordInput = ""
+                        verifyPasswordError = null
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_verify_cancel_button"),
+                    shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                    colors = OutlinedButtonDefaults.colors(
+                        containerColor = TvSurfaceElevated,
+                        contentColor = TvTextPrimary,
+                        focusedContainerColor = TvSurfaceVariant,
+                        focusedContentColor = Color.White
+                    ),
+                    border = OutlinedButtonDefaults.border(
+                        border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(10.dp)),
+                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = RoundedCornerShape(10.dp))
+                    )
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CredentialStatusBanner(saveStatus: CredentialSaveStatus?) {
+    AnimatedVisibility(visible = saveStatus != null) {
+        when (saveStatus) {
+            is CredentialSaveStatus.Saved -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TvLiveEmerald.copy(alpha = 0.16f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = TvLiveEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = saveStatus.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextPrimary
+                    )
+                }
             }
 
-            OutlinedButton(
-                onClick = {
-                    host = ""
-                    password = ""
-                    onClearCredentials()
-                },
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("settings_clear_credentials_button"),
-                shape = OutlinedButtonDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                colors = OutlinedButtonDefaults.colors(
-                    containerColor = TvSurfaceElevated,
-                    contentColor = TvTextPrimary,
-                    focusedContainerColor = TvErrorCrimson,
-                    focusedContentColor = Color.White
-                ),
-                border = OutlinedButtonDefaults.border(
-                    border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                    focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(12.dp))
-                ),
-                scale = OutlinedButtonDefaults.scale(focusedScale = 1.02f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Clear",
-                    style = MaterialTheme.typography.labelLarge
-                )
+            is CredentialSaveStatus.Error -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TvErrorCrimson.copy(alpha = 0.16f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = TvErrorCrimson,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = saveStatus.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextPrimary
+                    )
+                }
             }
+
+            null -> Unit
         }
     }
 }

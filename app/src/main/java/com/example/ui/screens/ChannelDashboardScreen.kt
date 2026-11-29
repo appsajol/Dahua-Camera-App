@@ -6,17 +6,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +54,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -73,6 +68,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Sd
@@ -99,7 +95,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -215,6 +210,7 @@ fun ChannelDashboardScreen(
     onToggleQuality: () -> Unit,
     onPrevQuadPage: () -> Unit,
     onNextQuadPage: () -> Unit,
+    onTogglePinQuadMenu: () -> Unit = {},
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier
@@ -227,23 +223,26 @@ fun ChannelDashboardScreen(
         dashboardTab == DashboardTab.HOME &&
         session != null &&
         session.channels.isNotEmpty()
+    val isQuadMenuPinned = appSettings.pinQuadMenu
     var isQuadHudVisible by remember { mutableStateOf(true) }
-    var quadInteractionTick by remember { mutableLongStateOf(0L) }
-    val isQuadImmersive = isQuadActive && !isQuadHudVisible
+    val lastQuadInteractionElapsedMs = remember { longArrayOf(SystemClock.elapsedRealtime()) }
+    val isQuadImmersive = isQuadActive && !isQuadMenuPinned && !isQuadHudVisible
 
-    LaunchedEffect(isQuadActive) {
-        if (isQuadActive) {
-            isQuadHudVisible = true
-            quadInteractionTick++
-        } else {
-            isQuadHudVisible = true
-        }
+    LaunchedEffect(isQuadActive, isQuadMenuPinned) {
+        isQuadHudVisible = true
+        lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
     }
 
-    LaunchedEffect(isQuadActive, isQuadHudVisible, quadInteractionTick) {
-        if (isQuadActive && isQuadHudVisible) {
-            delay(5000L)
-            isQuadHudVisible = false
+    LaunchedEffect(isQuadActive, isQuadMenuPinned, isQuadHudVisible) {
+        if (isQuadActive && !isQuadMenuPinned && isQuadHudVisible) {
+            lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+            while (isQuadHudVisible) {
+                delay(1000L)
+                if (SystemClock.elapsedRealtime() - lastQuadInteractionElapsedMs[0] >= 20_000L) {
+                    isQuadHudVisible = false
+                    break
+                }
+            }
         }
     }
 
@@ -272,8 +271,8 @@ fun ChannelDashboardScreen(
     ) {
         when {
             isQuadImmersive -> {
+                lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
                 isQuadHudVisible = true
-                quadInteractionTick++
             }
             gridLayoutMode == GridLayoutMode.QUAD_LIVE -> onToggleGridLayout()
             dashboardTab != DashboardTab.HOME -> onSelectDashboardTab(DashboardTab.HOME)
@@ -326,19 +325,23 @@ fun ChannelDashboardScreen(
             .fillMaxSize()
             .background(if (isQuadImmersive) Color.Black else TvBackground)
             .onPreviewKeyEvent { event ->
-                if (isQuadActive && event.type == KeyEventType.KeyDown) {
-                    isQuadHudVisible = true
-                    quadInteractionTick++
+                if (isQuadActive && !isQuadMenuPinned && event.type == KeyEventType.KeyDown) {
+                    lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+                    if (!isQuadHudVisible) {
+                        isQuadHudVisible = true
+                    }
                 }
                 false
             }
-            .pointerInput(isQuadActive) {
-                if (isQuadActive) {
+            .pointerInput(isQuadActive, isQuadMenuPinned) {
+                if (isQuadActive && !isQuadMenuPinned) {
                     awaitPointerEventScope {
                         while (true) {
                             awaitPointerEvent(PointerEventPass.Initial)
-                            isQuadHudVisible = true
-                            quadInteractionTick++
+                            lastQuadInteractionElapsedMs[0] = SystemClock.elapsedRealtime()
+                            if (!isQuadHudVisible) {
+                                isQuadHudVisible = true
+                            }
                         }
                     }
                 }
@@ -359,11 +362,7 @@ fun ChannelDashboardScreen(
                 containerColor = if (isQuadImmersive) Color.Black else TvBackground,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    AnimatedVisibility(
-                        visible = !isQuadImmersive,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
+                    if (!isQuadImmersive) {
                         DashboardBottomBar(
                             selectedTab = dashboardTab,
                             hasUnreadAlerts = recentMotionAlerts.isNotEmpty() || activeMotionChannels.isNotEmpty(),
@@ -431,6 +430,7 @@ fun ChannelDashboardScreen(
                         onToggleQuality = onToggleQuality,
                         onPrevQuadPage = onPrevQuadPage,
                         onNextQuadPage = onNextQuadPage,
+                        onTogglePinQuadMenu = onTogglePinQuadMenu,
                         onRefresh = onRefresh,
                         onDisconnect = onDisconnect
                     )
@@ -448,11 +448,7 @@ fun ChannelDashboardScreen(
                             .windowInsetsPadding(WindowInsets.navigationBars)
                     )
             ) {
-                AnimatedVisibility(
-                    visible = !isQuadImmersive,
-                    enter = fadeIn() + expandHorizontally(),
-                    exit = fadeOut() + shrinkHorizontally()
-                ) {
+                if (!isQuadImmersive) {
                     NavigationRail(
                         containerColor = TvSurface,
                         contentColor = TvTextPrimary,
@@ -567,6 +563,7 @@ fun ChannelDashboardScreen(
                         onToggleQuality = onToggleQuality,
                         onPrevQuadPage = onPrevQuadPage,
                         onNextQuadPage = onNextQuadPage,
+                        onTogglePinQuadMenu = onTogglePinQuadMenu,
                         onRefresh = onRefresh,
                         onDisconnect = onDisconnect
                     )
@@ -691,6 +688,7 @@ private fun DashboardTabHost(
     onToggleQuality: () -> Unit,
     onPrevQuadPage: () -> Unit,
     onNextQuadPage: () -> Unit,
+    onTogglePinQuadMenu: () -> Unit,
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit
 ) {
@@ -731,6 +729,7 @@ private fun DashboardTabHost(
                 onToggleQuality = onToggleQuality,
                 onPrevQuadPage = onPrevQuadPage,
                 onNextQuadPage = onNextQuadPage,
+                onTogglePinQuadMenu = onTogglePinQuadMenu,
                 onRefresh = onRefresh,
                 onDisconnect = onDisconnect
             )
@@ -807,6 +806,7 @@ private fun HomeLiveTabContent(
     onToggleQuality: () -> Unit,
     onPrevQuadPage: () -> Unit,
     onNextQuadPage: () -> Unit,
+    onTogglePinQuadMenu: () -> Unit,
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit
 ) {
@@ -834,13 +834,9 @@ private fun HomeLiveTabContent(
                 }
             )
     ) {
-        AnimatedVisibility(
-            visible = !isQuadImmersive,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
+        if (!isQuadImmersive) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // 1. Top Header: "My Device"  [Alert Dot] [+]
+                // 1. Top Header: "My Device"  [Pin when Quad] [Alert Dot] [+]
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -857,8 +853,28 @@ private fun HomeLiveTabContent(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (gridLayoutMode == GridLayoutMode.QUAD_LIVE) {
+                            IconButton(
+                                onClick = onTogglePinQuadMenu,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("top_pin_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (appSettings.pinQuadMenu) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                    contentDescription = if (appSettings.pinQuadMenu) {
+                                        "Menu pinned — tap to allow auto-hide"
+                                    } else {
+                                        "Menu auto-hides in 20s — tap to pin"
+                                    },
+                                    tint = if (appSettings.pinQuadMenu) TvPrimary else TvTextSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = onOpenEventsTab,
                             modifier = Modifier
@@ -1444,11 +1460,13 @@ private fun HomeLiveTabContent(
                     forceRtpTcp = forceRtpTcp,
                     isPortraitCompact = isPortraitCompact,
                     isQuadImmersive = isQuadImmersive,
+                    isMenuPinned = appSettings.pinQuadMenu,
                     firstTileFocusRequester = firstItemFocusRequester,
                     onOpenChannel = onOpenChannel,
                     onOpenChannelFullscreen = onOpenChannelFullscreen,
                     onToggleTileAudio = onSelectQuadAudioChannel,
                     onToggleQuadSplitCount = onToggleQuadSplitCount,
+                    onTogglePinMenu = onTogglePinQuadMenu,
                     onPrevPage = onPrevQuadPage,
                     onNextPage = onNextQuadPage
                 )
@@ -1716,11 +1734,13 @@ private fun QuadLiveView(
     forceRtpTcp: Boolean,
     isPortraitCompact: Boolean,
     isQuadImmersive: Boolean,
+    isMenuPinned: Boolean,
     firstTileFocusRequester: FocusRequester,
     onOpenChannel: (Int) -> Unit,
     onOpenChannelFullscreen: (Int) -> Unit,
     onToggleTileAudio: (Int) -> Unit,
     onToggleQuadSplitCount: () -> Unit,
+    onTogglePinMenu: () -> Unit,
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit
 ) {
@@ -1736,11 +1756,7 @@ private fun QuadLiveView(
             .fillMaxSize()
             .then(if (isQuadImmersive) Modifier.padding(4.dp) else Modifier)
     ) {
-        AnimatedVisibility(
-            visible = !isQuadImmersive,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
+        if (!isQuadImmersive) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1749,7 +1765,7 @@ private fun QuadLiveView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "CH ${startIdx + 1}–${startIdx + visibleChannels.size} • Double-tap tile for Fullscreen • Hold for audio",
+                    text = "CH ${startIdx + 1}–${startIdx + visibleChannels.size} • Double-tap: Fullscreen • ${if (isMenuPinned) "Menu Pinned" else "Auto-hide 20s"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvTextSecondary,
                     maxLines = 1,
@@ -1760,6 +1776,13 @@ private fun QuadLiveView(
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvActionChip(
+                        label = if (isMenuPinned) "Pinned" else "Auto 20s",
+                        icon = if (isMenuPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                        selected = isMenuPinned,
+                        onClick = onTogglePinMenu,
+                        modifier = Modifier.testTag("quad_pin_menu_button")
+                    )
                     TvActionChip(
                         label = quadSplitCount.label,
                         icon = Icons.Rounded.GridView,
@@ -1888,7 +1911,7 @@ private fun QuadStreamTile(
             ),
             focusedBorder = Border(BorderStroke(3.dp, TvPrimary), shape = cornerShape)
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = if (isImmersive) 1.005f else 1.015f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     ) {
         Box(
             modifier = Modifier

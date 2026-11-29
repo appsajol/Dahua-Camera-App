@@ -54,6 +54,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -123,7 +125,9 @@ fun SettingsScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val firstFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val initialButtonFocusRequester = remember { FocusRequester() }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -131,7 +135,9 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        runCatching { firstFocusRequester.requestFocus() }
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        runCatching { initialButtonFocusRequester.requestFocus() }
     }
 
     BoxWithConstraints(
@@ -178,7 +184,9 @@ fun SettingsScreen(
                     label = "Back",
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     onClick = onBack,
-                    modifier = Modifier.testTag("settings_back_button")
+                    modifier = Modifier
+                        .focusRequester(initialButtonFocusRequester)
+                        .testTag("settings_back_button")
                 )
             }
 
@@ -218,7 +226,6 @@ fun SettingsScreen(
                             initialUsername = formState.username,
                             initialPassword = formState.password,
                             saveStatus = credentialSaveStatus,
-                            firstFieldFocusRequester = firstFocusRequester,
                             onSaveCredentials = onSaveCredentials,
                             onClearCredentials = onClearCredentials,
                             onDismissStatus = onDismissCredentialStatus
@@ -311,7 +318,6 @@ fun SettingsScreen(
                         initialUsername = formState.username,
                         initialPassword = formState.password,
                         saveStatus = credentialSaveStatus,
-                        firstFieldFocusRequester = firstFocusRequester,
                         onSaveCredentials = onSaveCredentials,
                         onClearCredentials = onClearCredentials,
                         onDismissStatus = onDismissCredentialStatus

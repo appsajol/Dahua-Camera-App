@@ -21,10 +21,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.CameraLightMode
 import com.example.data.CameraWhistleSchedule
 import com.example.data.DahuaDvrRepository
+import com.example.data.DahuaLightController
 import com.example.data.DvrConnectionConfig
 import com.example.data.MotionAlertEvent
+import com.example.data.MotionDetectionCategory
 import com.example.ui.audio.EmergencyWhistlePlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +80,11 @@ class DahuaMotionPollingService : Service() {
     @Volatile
     private var perCameraWhistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap()
 
+    @Volatile
+    private var perCameraLightModes: Map<Int, CameraLightMode> = emptyMap()
+
+    private val intelligentLightRevertJobs = mutableMapOf<Int, Job>()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -103,6 +111,20 @@ class DahuaMotionPollingService : Service() {
                     runCatching { json.decodeFromString<Map<Int, CameraWhistleSchedule>>(raw) }
                         .onSuccess { perCameraWhistleSchedules = it }
                 }
+                intent.getStringExtra(EXTRA_LIGHT_MODES_JSON)?.let { raw ->
+                    runCatching { json.decodeFromString<Map<Int, CameraLightMode>>(raw) }
+                        .onSuccess { updated ->
+                            perCameraLightModes = updated
+                            intelligentLightRevertJobs.entries.removeAll { (ch, job) ->
+                                if (updated[ch] != CameraLightMode.INTELLIGENT) {
+                                    job.cancel()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        }
+                }
                 if (!emergencyWhistleEnabled) {
                     EmergencyWhistlePlayer.stopWhistle()
                 }
@@ -127,6 +149,9 @@ class DahuaMotionPollingService : Service() {
                 emergencyWhistleEnabled = intent?.getBooleanExtra(EXTRA_WHISTLE_ENABLED, false) ?: false
                 perCameraWhistleSchedules = intent?.getStringExtra(EXTRA_WHISTLE_SCHEDULES_JSON)?.let { raw ->
                     runCatching { json.decodeFromString<Map<Int, CameraWhistleSchedule>>(raw) }.getOrNull()
+                } ?: emptyMap()
+                perCameraLightModes = intent?.getStringExtra(EXTRA_LIGHT_MODES_JSON)?.let { raw ->
+                    runCatching { json.decodeFromString<Map<Int, CameraLightMode>>(raw) }.getOrNull()
                 } ?: emptyMap()
                 val sec = intent?.getIntExtra(EXTRA_POLL_INTERVAL_SEC, 3)?.coerceIn(2, 30) ?: 3
                 pollIntervalMs = sec * 1000L
@@ -157,6 +182,8 @@ class DahuaMotionPollingService : Service() {
 
     override fun onDestroy() {
         pollingJob?.cancel()
+        intelligentLightRevertJobs.values.forEach { it.cancel() }
+        intelligentLightRevertJobs.clear()
         EmergencyWhistlePlayer.stopWhistle()
         serviceScope.cancel()
         MotionMonitorBus.setMonitoringState(false, null)
@@ -258,15 +285,28 @@ class DahuaMotionPollingService : Service() {
                                     text = alertText
                                 )
                             }
+                            val cal = Calendar.getInstance()
+                            val currentHour = cal.get(Calendar.HOUR_OF_DAY)
+                            val isNightTime = currentHour >= 18 || currentHour < 6
+
                             if (emergencyWhistleEnabled) {
-                                val cal = Calendar.getInstance()
-                                val currentMinuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                                val currentMinuteOfDay = currentHour * 60 + cal.get(Calendar.MINUTE)
                                 val shouldSoundWhistle = newlyTriggered.any { (ch, _) ->
                                     val schedule = perCameraWhistleSchedules[ch] ?: CameraWhistleSchedule()
                                     schedule.isActiveAtMinute(currentMinuteOfDay)
                                 }
                                 if (shouldSoundWhistle) {
                                     EmergencyWhistlePlayer.playEmergencyWhistle(applicationContext)
+                                }
+                            }
+
+                            if (isNightTime) {
+                                newlyTriggered.forEach { (ch, category) ->
+                                    if (perCameraLightModes[ch] == CameraLightMode.INTELLIGENT &&
+                                        category == MotionDetectionCategory.HUMAN
+                                    ) {
+                                        triggerIntelligentNightWhiteLed(client, config, ch)
+                                    }
                                 }
                             }
                         }
@@ -303,9 +343,36 @@ class DahuaMotionPollingService : Service() {
         }
     }
 
+    private fun triggerIntelligentNightWhiteLed(
+        client: okhttp3.OkHttpClient,
+        config: DvrConnectionConfig,
+        channel: Int
+    ) {
+        intelligentLightRevertJobs[channel]?.cancel()
+        intelligentLightRevertJobs[channel] = serviceScope.launch {
+            DahuaLightController.setCameraLightMode(
+                client = client,
+                config = config,
+                channel = channel,
+                mode = CameraLightMode.WHITE_LED_ON
+            )
+            delay(INTELLIGENT_LIGHT_HOLD_MS)
+            if (perCameraLightModes[channel] == CameraLightMode.INTELLIGENT) {
+                DahuaLightController.setCameraLightMode(
+                    client = client,
+                    config = config,
+                    channel = channel,
+                    mode = CameraLightMode.IR_NIGHT_VISION
+                )
+            }
+        }
+    }
+
     private fun stopPollingAndService() {
         pollingJob?.cancel()
         pollingJob = null
+        intelligentLightRevertJobs.values.forEach { it.cancel() }
+        intelligentLightRevertJobs.clear()
         EmergencyWhistlePlayer.stopWhistle()
         MotionMonitorBus.setMonitoringState(false, null)
         clearMotionPushAlerts()
@@ -361,6 +428,7 @@ class DahuaMotionPollingService : Service() {
         private const val ALERT_NOTIFICATION_ID = 4103
         private const val DEFAULT_POLL_INTERVAL_MS = 3000L
         private const val CHANNEL_ALERT_COOLDOWN_MS = 15_000L
+        private const val INTELLIGENT_LIGHT_HOLD_MS = 45_000L
 
         const val ACTION_START = "com.example.action.START_MOTION_POLLING"
         const val ACTION_STOP = "com.example.action.STOP_MOTION_POLLING"
@@ -378,6 +446,7 @@ class DahuaMotionPollingService : Service() {
         private const val EXTRA_DETECT_GENERAL = "extra_detect_general"
         private const val EXTRA_WHISTLE_ENABLED = "extra_whistle_enabled"
         private const val EXTRA_WHISTLE_SCHEDULES_JSON = "extra_whistle_schedules_json"
+        private const val EXTRA_LIGHT_MODES_JSON = "extra_light_modes_json"
 
         private val json = Json { encodeDefaults = true }
 
@@ -461,7 +530,8 @@ class DahuaMotionPollingService : Service() {
             detectAnimal: Boolean = true,
             detectGeneralMotion: Boolean = false,
             emergencyWhistleEnabled: Boolean = false,
-            whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap()
+            whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
+            lightModes: Map<Int, CameraLightMode> = emptyMap()
         ) {
             val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
                 action = ACTION_START
@@ -476,6 +546,7 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
                 putExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
                 putExtra(EXTRA_WHISTLE_SCHEDULES_JSON, json.encodeToString(whistleSchedules))
+                putExtra(EXTRA_LIGHT_MODES_JSON, json.encodeToString(lightModes))
             }
             runCatching {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
@@ -492,7 +563,8 @@ class DahuaMotionPollingService : Service() {
             detectAnimal: Boolean = true,
             detectGeneralMotion: Boolean = false,
             emergencyWhistleEnabled: Boolean = false,
-            whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap()
+            whistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
+            lightModes: Map<Int, CameraLightMode> = emptyMap()
         ) {
             if (!MotionMonitorBus.isMonitoring.value) return
             val intent = Intent(context, DahuaMotionPollingService::class.java).apply {
@@ -506,6 +578,7 @@ class DahuaMotionPollingService : Service() {
                 putExtra(EXTRA_DETECT_GENERAL, detectGeneralMotion)
                 putExtra(EXTRA_WHISTLE_ENABLED, emergencyWhistleEnabled)
                 putExtra(EXTRA_WHISTLE_SCHEDULES_JSON, json.encodeToString(whistleSchedules))
+                putExtra(EXTRA_LIGHT_MODES_JSON, json.encodeToString(lightModes))
             }
             runCatching {
                 context.applicationContext.startService(intent)

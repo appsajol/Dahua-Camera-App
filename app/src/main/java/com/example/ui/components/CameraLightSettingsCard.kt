@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -88,7 +89,7 @@ fun CameraLightSettingsCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Control each camera's White LED spotlight, IR Night Vision, Auto mode, or Light OFF",
+                    text = "Control White LED, IR Night Vision, Intelligent (IR idle → White LED on Human at night), Auto, or Off",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvTextSecondary
                 )
@@ -155,6 +156,7 @@ fun CameraLightSettingsCard(
                                 contentDescription = null,
                                 tint = when (activeMode) {
                                     CameraLightMode.WHITE_LED_ON -> TvWarningAmber
+                                    CameraLightMode.INTELLIGENT -> TvLiveEmerald
                                     CameraLightMode.IR_NIGHT_VISION, CameraLightMode.AUTO -> TvPrimary
                                     CameraLightMode.OFF -> TvTextSecondary
                                 },
@@ -173,8 +175,8 @@ fun CameraLightSettingsCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = when (activeMode) {
                                         CameraLightMode.WHITE_LED_ON -> TvWarningAmber
+                                        CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> TvLiveEmerald
                                         CameraLightMode.IR_NIGHT_VISION -> TvPrimary
-                                        CameraLightMode.AUTO -> TvLiveEmerald
                                         CameraLightMode.OFF -> TvTextSecondary
                                     }
                                 )
@@ -213,6 +215,7 @@ fun CameraLightSettingsCard(
 }
 
 private fun modeIcon(mode: CameraLightMode): ImageVector = when (mode) {
+    CameraLightMode.INTELLIGENT -> Icons.Rounded.AutoAwesome
     CameraLightMode.WHITE_LED_ON -> Icons.Rounded.WbSunny
     CameraLightMode.IR_NIGHT_VISION -> Icons.Rounded.NightsStay
     CameraLightMode.AUTO -> Icons.Rounded.AutoMode

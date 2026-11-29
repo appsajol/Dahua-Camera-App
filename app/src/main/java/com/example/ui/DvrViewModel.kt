@@ -419,7 +419,8 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             detectAnimal = settings.detectAnimal,
             detectGeneralMotion = settings.detectGeneralMotion,
             emergencyWhistleEnabled = settings.emergencyWhistleEnabled,
-            whistleSchedules = settings.perCameraWhistleSchedules
+            whistleSchedules = settings.perCameraWhistleSchedules,
+            lightModes = settings.perCameraLightModes
         )
     }
 
@@ -532,12 +533,14 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearSavedCredentials() {
+        stopMotionMonitoring()
         viewModelScope.launch {
             preferencesStore.clearStoredCredentials()
             _activeSession.value = null
+            _connectionState.value = ConnectionUiState.Idle
             _formState.update { it.copy(host = "", password = "") }
             _credentialSaveStatus.value = CredentialSaveStatus.Saved(
-                "Saved DVR credentials cleared from DataStore."
+                "Saved DVR credentials deleted from encrypted DataStore."
             )
         }
     }
@@ -740,8 +743,15 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
             detectAnimal = settings.detectAnimal,
             detectGeneralMotion = settings.detectGeneralMotion,
             emergencyWhistleEnabled = settings.emergencyWhistleEnabled,
-            whistleSchedules = settings.perCameraWhistleSchedules
+            whistleSchedules = settings.perCameraWhistleSchedules,
+            lightModes = settings.perCameraLightModes
         )
+    }
+
+    fun togglePinQuadMenu() {
+        viewModelScope.launch {
+            preferencesStore.updateAppSettings { it.copy(pinQuadMenu = !it.pinQuadMenu) }
+        }
     }
 
     // --- Deep Volume Controls ---
@@ -902,8 +912,14 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         val chLabel = "CH ${channelNumber.toString().padStart(2, '0')}"
 
         viewModelScope.launch {
+            var updatedSettings = appSettings.value
             preferencesStore.updateAppSettings { current ->
-                current.copy(perCameraLightModes = current.perCameraLightModes + (channelNumber to mode))
+                updatedSettings = current.copy(perCameraLightModes = current.perCameraLightModes + (channelNumber to mode))
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+            if (mode == CameraLightMode.INTELLIGENT && session != null && !isMotionMonitoring.value) {
+                startMotionMonitoring(session, updatedSettings)
             }
             _cameraLightOnChannels.update { current ->
                 if (mode == CameraLightMode.WHITE_LED_ON) current + channelNumber else current - channelNumber
@@ -946,10 +962,16 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
         val session = _activeSession.value
 
         viewModelScope.launch {
+            var updatedSettings = appSettings.value
             preferencesStore.updateAppSettings { current ->
                 val updatedMap = current.perCameraLightModes.toMutableMap()
                 channelNumbers.forEach { ch -> updatedMap[ch] = mode }
-                current.copy(perCameraLightModes = updatedMap)
+                updatedSettings = current.copy(perCameraLightModes = updatedMap)
+                updatedSettings
+            }
+            syncServiceSettings(updatedSettings)
+            if (mode == CameraLightMode.INTELLIGENT && session != null && !isMotionMonitoring.value) {
+                startMotionMonitoring(session, updatedSettings)
             }
             _cameraLightOnChannels.update { current ->
                 if (mode == CameraLightMode.WHITE_LED_ON) {

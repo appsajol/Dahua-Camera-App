@@ -340,5 +340,38 @@ class DahuaDvrUnitTest {
         )
         org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("VideoInDayNight[0][0].Mode=BlackWhite") })
         org.junit.Assert.assertTrue(irStaticUrls.any { it.contains("LightType=Infrared") })
+
+        val intelligentUrls = com.example.data.DahuaLightController.buildDynamicSetConfigUrls(
+            baseUrl = baseUrl,
+            configName = "Lighting_V2",
+            rawBody = lightingV2Raw,
+            channel = 1,
+            mode = com.example.data.CameraLightMode.INTELLIGENT
+        )
+        org.junit.Assert.assertTrue(intelligentUrls.any { it.contains("LightType=SmartLight") })
+        org.junit.Assert.assertTrue(
+            com.example.data.DahuaLightController.buildStaticLightUrls(
+                baseUrl = baseUrl,
+                channel = 1,
+                mode = com.example.data.CameraLightMode.INTELLIGENT
+            ).any { it.contains("LightType=SmartLight") || it.contains("Mode=Smart") }
+        )
+        org.junit.Assert.assertFalse(com.example.data.AppSettings().pinQuadMenu)
+    }
+
+    @Test
+    fun `verifyDvrCredentialPassword validates saved DVR password strictly before edit or delete`() {
+        org.junit.Assert.assertTrue(
+            com.example.ui.components.verifyDvrCredentialPassword("Dahua@2026", "Dahua@2026")
+        )
+        org.junit.Assert.assertFalse(
+            com.example.ui.components.verifyDvrCredentialPassword("wrong", "Dahua@2026")
+        )
+        org.junit.Assert.assertFalse(
+            com.example.ui.components.verifyDvrCredentialPassword("", "Dahua@2026")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.ui.components.verifyDvrCredentialPassword("", "")
+        )
     }
 }

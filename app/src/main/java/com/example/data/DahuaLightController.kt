@@ -132,7 +132,7 @@ object DahuaLightController {
             val modes = when (mode) {
                 CameraLightMode.WHITE_LED_ON -> listOf("Color", "WhiteLight")
                 CameraLightMode.IR_NIGHT_VISION -> listOf("BlackWhite", "Infrared")
-                CameraLightMode.AUTO -> listOf("Auto")
+                CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> listOf("Auto")
                 CameraLightMode.OFF -> listOf("Color", "Off")
             }
             modes.forEach { modeVal ->
@@ -146,12 +146,14 @@ object DahuaLightController {
             val lightTypes = when (mode) {
                 CameraLightMode.WHITE_LED_ON -> listOf("WhiteLight")
                 CameraLightMode.IR_NIGHT_VISION -> listOf("Infrared")
+                CameraLightMode.INTELLIGENT -> listOf("SmartLight", "Mix", "DoubleLight", "Infrared")
                 CameraLightMode.AUTO -> listOf("SmartLight", "Infrared", "Auto")
                 CameraLightMode.OFF -> listOf("Infrared")
             }
             val targetModes = when (mode) {
                 CameraLightMode.WHITE_LED_ON -> listOf("Manual", "ForceOn", "Auto")
                 CameraLightMode.IR_NIGHT_VISION -> listOf("Manual", "Auto", "ForceOn")
+                CameraLightMode.INTELLIGENT -> listOf("Auto", "Smart", "Intelligent")
                 CameraLightMode.AUTO -> listOf("Auto")
                 CameraLightMode.OFF -> listOf("Off")
             }
@@ -185,6 +187,7 @@ object DahuaLightController {
             val modes = when (mode) {
                 CameraLightMode.WHITE_LED_ON -> listOf("Manual", "ForceOn", "WhiteLight", "On")
                 CameraLightMode.IR_NIGHT_VISION -> listOf("Manual", "Infrared", "Auto", "ForceOn")
+                CameraLightMode.INTELLIGENT -> listOf("Smart", "Auto", "Intelligent")
                 CameraLightMode.AUTO -> listOf("Auto", "Smart")
                 CameraLightMode.OFF -> listOf("Off")
             }
@@ -208,6 +211,7 @@ object DahuaLightController {
             val workModes = when (mode) {
                 CameraLightMode.WHITE_LED_ON -> listOf("Manual", "ForceOn", "WhiteLight")
                 CameraLightMode.IR_NIGHT_VISION -> listOf("Infrared", "Off", "Manual")
+                CameraLightMode.INTELLIGENT -> listOf("Smart", "Auto")
                 CameraLightMode.AUTO -> listOf("Auto")
                 CameraLightMode.OFF -> listOf("Off")
             }
@@ -264,6 +268,16 @@ object DahuaLightController {
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&VideoInDayNight[$zeroBased][0].Mode=BlackWhite&VideoInDayNight[$zeroBased][1].Mode=BlackWhite",
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Off&Lighting[$zeroBased][1].Mode=Off&Lighting[$zeroBased][2].Mode=Off",
                 "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&WhiteLight[$zeroBased].WorkMode=Off"
+            )
+
+            CameraLightMode.INTELLIGENT -> listOf(
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].LightType=SmartLight&Lighting_V2[$zeroBased][0][0].Mode=Auto&Lighting_V2[$zeroBased][1][0].LightType=SmartLight&Lighting_V2[$zeroBased][1][0].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting_V2[$zeroBased][0][0].LightType=Mix&Lighting_V2[$zeroBased][0][0].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Smart&Lighting[$zeroBased][1].Mode=Smart",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&Lighting[$zeroBased][0].Mode=Auto&Lighting[$zeroBased][1].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&VideoInDayNight[$zeroBased][0].Mode=Auto&VideoInDayNight[$zeroBased][1].Mode=Auto",
+                "$baseUrl/cgi-bin/configManager.cgi?action=setConfig&WhiteLight[$zeroBased].WorkMode=Smart",
+                "$baseUrl/cgi-bin/coaxControlIO.cgi?action=control&channel=$channel&info[0].Type=1&info[0].IO=0"
             )
 
             CameraLightMode.AUTO -> listOf(
@@ -333,11 +347,11 @@ object DahuaLightController {
             var requestId = 3
 
             // 1) Try RPC2 coaxControlIO.control for direct ON/OFF/IR commands
-            if (mode != CameraLightMode.AUTO) {
+            if (mode != CameraLightMode.AUTO && mode != CameraLightMode.INTELLIGENT) {
                 val ioCandidates = when (mode) {
                     CameraLightMode.WHITE_LED_ON -> listOf(1)
                     CameraLightMode.IR_NIGHT_VISION, CameraLightMode.OFF -> listOf(2, 0)
-                    CameraLightMode.AUTO -> emptyList()
+                    CameraLightMode.AUTO, CameraLightMode.INTELLIGENT -> emptyList()
                 }
                 val chCandidates = listOf(zeroBased, channel)
                 for (ch in chCandidates) {
@@ -423,7 +437,7 @@ object DahuaLightController {
                     val dayNightMode = when (mode) {
                         CameraLightMode.WHITE_LED_ON, CameraLightMode.OFF -> "Color"
                         CameraLightMode.IR_NIGHT_VISION -> "BlackWhite"
-                        CameraLightMode.AUTO -> "Auto"
+                        CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> "Auto"
                     }
                     node.put("Mode", dayNightMode)
                     modified = true
@@ -432,7 +446,7 @@ object DahuaLightController {
                         val lightType = when (mode) {
                             CameraLightMode.WHITE_LED_ON -> "WhiteLight"
                             CameraLightMode.IR_NIGHT_VISION, CameraLightMode.OFF -> "Infrared"
-                            CameraLightMode.AUTO -> "SmartLight"
+                            CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> "SmartLight"
                         }
                         node.put("LightType", lightType)
                         modified = true
@@ -441,7 +455,7 @@ object DahuaLightController {
                         val targetMode = when (mode) {
                             CameraLightMode.WHITE_LED_ON -> "Manual"
                             CameraLightMode.IR_NIGHT_VISION -> if (node.has("LightType")) "Manual" else "Auto"
-                            CameraLightMode.AUTO -> "Auto"
+                            CameraLightMode.INTELLIGENT, CameraLightMode.AUTO -> "Auto"
                             CameraLightMode.OFF -> "Off"
                         }
                         node.put("Mode", targetMode)

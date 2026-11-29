@@ -204,9 +204,10 @@ data class CameraWhistleSchedule(
 
 @Serializable
 enum class CameraLightMode(val label: String, val shortLabel: String) {
-    AUTO(label = "Auto (Smart Dual Light)", shortLabel = "Auto"),
+    INTELLIGENT(label = "Intelligent (Night Human → White LED)", shortLabel = "Intelligent"),
     WHITE_LED_ON(label = "White LED ON", shortLabel = "White LED"),
     IR_NIGHT_VISION(label = "IR Night Vision", shortLabel = "IR Night"),
+    AUTO(label = "Auto (DVR Default)", shortLabel = "Auto"),
     OFF(label = "Light OFF", shortLabel = "Off")
 }
 
@@ -221,6 +222,7 @@ data class AppSettings(
     val detectAnimal: Boolean = true,
     val detectGeneralMotion: Boolean = false,
     val emergencyWhistleEnabled: Boolean = false,
+    val pinQuadMenu: Boolean = false,
     val perCameraWhistleSchedules: Map<Int, CameraWhistleSchedule> = emptyMap(),
     val perCameraLightModes: Map<Int, CameraLightMode> = emptyMap(),
     val masterVolume: Float = 1.0f, // 0.0f..2.0f (1.0f..2.0f uses LoudnessEnhancer boost)

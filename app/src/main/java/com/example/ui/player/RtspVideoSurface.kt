@@ -83,15 +83,27 @@ fun RtspVideoSurface(
     var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
-    val exoPlayer = remember(context) {
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 1500,
-                /* maxBufferMs = */ 3500,
-                /* bufferForPlaybackMs = */ 400,
-                /* bufferForPlaybackAfterRebufferMs = */ 800
-            )
-            .build()
+    val exoPlayer = remember(context, compactErrorOverlay) {
+        val loadControl = if (compactErrorOverlay) {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 600,
+                    /* maxBufferMs = */ 1500,
+                    /* bufferForPlaybackMs = */ 250,
+                    /* bufferForPlaybackAfterRebufferMs = */ 500
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 1500,
+                    /* maxBufferMs = */ 3500,
+                    /* bufferForPlaybackMs = */ 400,
+                    /* bufferForPlaybackAfterRebufferMs = */ 800
+                )
+                .build()
+        }
 
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
@@ -147,10 +159,12 @@ fun RtspVideoSurface(
         }
     }
 
-    // Re-bind LoudnessEnhancer when audioSessionId changes
-    DisposableEffect(audioSessionId) {
+    val needsBoost = !muteAudio && volumeLevel > 1.01f
+
+    // Only allocate native LoudnessEnhancer DSP when audio is unmuted and boost > 100%
+    DisposableEffect(audioSessionId, needsBoost) {
         runCatching { loudnessEnhancer?.release() }
-        loudnessEnhancer = if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
+        loudnessEnhancer = if (needsBoost && audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
             runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
         } else {
             null
@@ -161,8 +175,15 @@ fun RtspVideoSurface(
         }
     }
 
-    // Apply deep volume control: 0..1f via ExoPlayer, 1..2f via LoudnessEnhancer (+0 to +1200 mB)
-    LaunchedEffect(muteAudio, volumeLevel, loudnessEnhancer) {
+    // Apply deep volume control and skip audio track decoding on muted multi-view tiles
+    LaunchedEffect(muteAudio, volumeLevel, loudnessEnhancer, compactErrorOverlay) {
+        if (compactErrorOverlay) {
+            val disableAudio = muteAudio || volumeLevel <= 0.001f
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, disableAudio)
+                .build()
+        }
         if (muteAudio || volumeLevel <= 0.001f) {
             exoPlayer.volume = 0f
             runCatching { loudnessEnhancer?.enabled = false }

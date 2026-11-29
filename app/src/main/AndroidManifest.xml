@@ -31,7 +31,8 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.CamDeckTV">
+            android:theme="@style/Theme.CamDeckTV"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
