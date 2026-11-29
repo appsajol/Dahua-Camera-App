@@ -815,7 +815,7 @@ private fun HomeLiveTabContent(
     ) {
         if (!isQuadImmersive) {
             if (isCompact) {
-                // Mobile Top Header
+                // Mobile Top Header: Title + LIVE badge + Refresh + More Menu (zero duplicates)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -823,75 +823,108 @@ private fun HomeLiveTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = session?.config?.displayTitle ?: "My Device",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = TvTextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
+                        Text(
+                            text = session?.config?.displayTitle ?: "My Device",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TvTextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (session != null) {
+                            LiveStatusBadge(
+                                label = if (session.isOfflineFallback) "OFFLINE" else "LIVE",
+                                isLive = !session.isOfflineFallback
+                            )
+                        }
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (gridLayoutMode == GridLayoutMode.QUAD_LIVE) {
+                        if (session != null) {
                             TvIconButton(
-                                icon = if (appSettings.pinQuadMenu) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = if (appSettings.pinQuadMenu) "Unpin menu" else "Pin menu",
-                                selected = appSettings.pinQuadMenu,
-                                onClick = onTogglePinQuadMenu,
-                                modifier = Modifier.testTag("top_pin_menu_button")
+                                icon = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh Channels",
+                                onClick = onRefresh,
+                                modifier = Modifier.testTag("refresh_channels_button")
+                            )
+
+                            Box {
+                                TvIconButton(
+                                    icon = Icons.Rounded.MoreHoriz,
+                                    contentDescription = "Device Options",
+                                    onClick = { showDeviceMenu = true },
+                                    modifier = Modifier.testTag("quick_options_menu_button")
+                                )
+
+                                DropdownMenu(
+                                    expanded = showDeviceMenu,
+                                    onDismissRequest = { showDeviceMenu = false },
+                                    modifier = Modifier.background(TvSurfaceElevated)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Add / Switch Device", color = TvTextPrimary) },
+                                        leadingIcon = { Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = TvPrimary) },
+                                        onClick = {
+                                            showDeviceMenu = false
+                                            onAddDevice()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Settings", color = TvTextPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = TvTextSecondary) },
+                                        onClick = {
+                                            showDeviceMenu = false
+                                            onOpenSettings()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Disconnect DVR", color = TvErrorCrimson) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = TvErrorCrimson) },
+                                        onClick = {
+                                            showDeviceMenu = false
+                                            onDisconnect()
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            TvIconButton(
+                                icon = Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                                onClick = onOpenSettings,
+                                modifier = Modifier.testTag("quick_settings_button")
                             )
                         }
-                        TvIconButton(
-                            icon = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = "Events",
-                            selected = hasUnreadAlerts,
-                            onClick = onOpenEventsTab,
-                            modifier = Modifier.testTag("header_events_button")
-                        )
-                        TvIconButton(
-                            icon = Icons.Outlined.AddCircleOutline,
-                            contentDescription = "Add Device",
-                            onClick = onAddDevice,
-                            modifier = Modifier.testTag("add_device_button")
-                        )
                     }
                 }
-            }
 
-            // Streamlined Single Action & Filter Bar (DMSS TV + Mobile)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // Single scrollable chip toolbar on Mobile (prevents vertical squishing)
+                val isQuad = gridLayoutMode == GridLayoutMode.QUAD_LIVE
+                val mobileQuadChannels = filteredChannels.ifEmpty { session?.channels.orEmpty() }
+                val mobilePerPage = quadSplitCount.tileCount
+                val mobilePageCount = ((mobileQuadChannels.size - 1).coerceAtLeast(0) / mobilePerPage) + 1
+                val mobileSafePage = quadPageIndex.coerceIn(0, mobilePageCount - 1)
+
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(end = 8.dp)
                 ) {
-                    if (!isCompact && session != null) {
-                        Text(
-                            text = session.config.displayTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TvTextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        LiveStatusBadge(
-                            label = if (session.isOfflineFallback) "OFFLINE" else "LIVE",
-                            isLive = !session.isOfflineFallback
-                        )
-                    }
-
-                    ChannelFilterTab.entries.forEach { tab ->
+                    items(ChannelFilterTab.entries, key = { it.name }) { tab ->
                         TvActionChip(
                             label = tab.label,
                             selected = channelFilterTab == tab,
@@ -899,94 +932,186 @@ private fun HomeLiveTabContent(
                             modifier = Modifier.testTag("filter_tab_${tab.name.lowercase()}")
                         )
                     }
-
-                    if (!isCompact && !focusedChannelName.isNullOrBlank() && gridLayoutMode == GridLayoutMode.CHANNEL_GRID) {
-                        Text(
-                            text = "• $focusedChannelName",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TvPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    item {
+                        TvActionChip(
+                            label = if (isQuad) "Grid" else "Multi-View",
+                            icon = if (isQuad) Icons.Rounded.GridView else Icons.Rounded.PlayArrow,
+                            selected = isQuad,
+                            onClick = onToggleGridLayout,
+                            modifier = Modifier.testTag("toggle_grid_button")
                         )
+                    }
+                    item {
+                        TvActionChip(
+                            label = if (globalQuality == StreamQuality.MAIN) "HD" else "SD",
+                            icon = if (globalQuality == StreamQuality.MAIN) Icons.Rounded.Hd else Icons.Rounded.Sd,
+                            selected = globalQuality == StreamQuality.MAIN,
+                            onClick = onToggleQuality,
+                            modifier = Modifier.testTag("home_quality_button")
+                        )
+                    }
+                    if (isQuad && session != null && session.channels.isNotEmpty()) {
+                        item {
+                            TvActionChip(
+                                label = if (appSettings.pinQuadMenu) "Pinned" else "Auto 20s",
+                                icon = if (appSettings.pinQuadMenu) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                selected = appSettings.pinQuadMenu,
+                                onClick = onTogglePinQuadMenu,
+                                modifier = Modifier.testTag("top_pin_menu_button")
+                            )
+                        }
+                        item {
+                            TvActionChip(
+                                label = quadSplitCount.label,
+                                icon = Icons.Rounded.GridView,
+                                selected = quadSplitCount == QuadSplitCount.NINE,
+                                onClick = onToggleQuadSplitCount
+                            )
+                        }
+                        if (mobilePageCount > 1) {
+                            item {
+                                TvActionChip(
+                                    label = "Prev",
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    onClick = onPrevQuadPage
+                                )
+                            }
+                            item {
+                                TvActionChip(
+                                    label = "Next (${mobileSafePage + 1}/$mobilePageCount)",
+                                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    onClick = onNextQuadPage
+                                )
+                            }
+                        }
                     }
                 }
-
+            } else {
+                // Streamlined Single Action & Filter Bar (Android TV & Tablet)
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!isCompact && gridLayoutMode == GridLayoutMode.QUAD_LIVE) {
-                        TvIconButton(
-                            icon = if (appSettings.pinQuadMenu) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (appSettings.pinQuadMenu) "Menu pinned" else "Auto-hide 20s",
-                            selected = appSettings.pinQuadMenu,
-                            onClick = onTogglePinQuadMenu,
-                            modifier = Modifier.testTag("top_pin_menu_button")
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (session != null) {
+                            Text(
+                                text = session.config.displayTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TvTextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            LiveStatusBadge(
+                                label = if (session.isOfflineFallback) "OFFLINE" else "LIVE",
+                                isLive = !session.isOfflineFallback
+                            )
+                        }
+
+                        ChannelFilterTab.entries.forEach { tab ->
+                            TvActionChip(
+                                label = tab.label,
+                                selected = channelFilterTab == tab,
+                                onClick = { onSelectChannelFilterTab(tab) },
+                                modifier = Modifier.testTag("filter_tab_${tab.name.lowercase()}")
+                            )
+                        }
+
+                        if (!focusedChannelName.isNullOrBlank() && gridLayoutMode == GridLayoutMode.CHANNEL_GRID) {
+                            Text(
+                                text = "• $focusedChannelName",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TvPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    val isQuad = gridLayoutMode == GridLayoutMode.QUAD_LIVE
-                    TvActionChip(
-                        label = if (isQuad) "Grid" else "Multi-View",
-                        icon = if (isQuad) Icons.Rounded.GridView else Icons.Rounded.PlayArrow,
-                        selected = isQuad,
-                        onClick = onToggleGridLayout,
-                        modifier = Modifier.testTag("toggle_grid_button")
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (gridLayoutMode == GridLayoutMode.QUAD_LIVE) {
+                            TvIconButton(
+                                icon = if (appSettings.pinQuadMenu) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (appSettings.pinQuadMenu) "Menu pinned" else "Auto-hide 20s",
+                                selected = appSettings.pinQuadMenu,
+                                onClick = onTogglePinQuadMenu,
+                                modifier = Modifier.testTag("top_pin_menu_button")
+                            )
+                        }
 
-                    TvActionChip(
-                        label = if (globalQuality == StreamQuality.MAIN) "HD" else "SD",
-                        icon = if (globalQuality == StreamQuality.MAIN) Icons.Rounded.Hd else Icons.Rounded.Sd,
-                        selected = globalQuality == StreamQuality.MAIN,
-                        onClick = onToggleQuality,
-                        modifier = Modifier.testTag("home_quality_button")
-                    )
-
-                    if (session != null) {
-                        TvIconButton(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh Channels",
-                            onClick = onRefresh,
-                            modifier = Modifier.testTag("refresh_channels_button")
+                        val isQuad = gridLayoutMode == GridLayoutMode.QUAD_LIVE
+                        TvActionChip(
+                            label = if (isQuad) "Grid" else "Multi-View",
+                            icon = if (isQuad) Icons.Rounded.GridView else Icons.Rounded.PlayArrow,
+                            selected = isQuad,
+                            onClick = onToggleGridLayout,
+                            modifier = Modifier.testTag("toggle_grid_button")
                         )
 
-                        Box {
+                        TvActionChip(
+                            label = if (globalQuality == StreamQuality.MAIN) "HD" else "SD",
+                            icon = if (globalQuality == StreamQuality.MAIN) Icons.Rounded.Hd else Icons.Rounded.Sd,
+                            selected = globalQuality == StreamQuality.MAIN,
+                            onClick = onToggleQuality,
+                            modifier = Modifier.testTag("home_quality_button")
+                        )
+
+                        if (session != null) {
                             TvIconButton(
-                                icon = Icons.Rounded.MoreHoriz,
-                                contentDescription = "Device Options",
-                                onClick = { showDeviceMenu = true },
-                                modifier = Modifier.testTag("quick_options_menu_button")
+                                icon = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh Channels",
+                                onClick = onRefresh,
+                                modifier = Modifier.testTag("refresh_channels_button")
                             )
 
-                            DropdownMenu(
-                                expanded = showDeviceMenu,
-                                onDismissRequest = { showDeviceMenu = false },
-                                modifier = Modifier.background(TvSurfaceElevated)
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Add / Switch Device", color = TvTextPrimary) },
-                                    leadingIcon = { Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = TvPrimary) },
-                                    onClick = {
-                                        showDeviceMenu = false
-                                        onAddDevice()
-                                    }
+                            Box {
+                                TvIconButton(
+                                    icon = Icons.Rounded.MoreHoriz,
+                                    contentDescription = "Device Options",
+                                    onClick = { showDeviceMenu = true },
+                                    modifier = Modifier.testTag("quick_options_menu_button")
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Settings", color = TvTextPrimary) },
-                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = TvTextSecondary) },
-                                    onClick = {
-                                        showDeviceMenu = false
-                                        onOpenSettings()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Disconnect DVR", color = TvErrorCrimson) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = TvErrorCrimson) },
-                                    onClick = {
-                                        showDeviceMenu = false
-                                        onDisconnect()
-                                    }
-                                )
+
+                                DropdownMenu(
+                                    expanded = showDeviceMenu,
+                                    onDismissRequest = { showDeviceMenu = false },
+                                    modifier = Modifier.background(TvSurfaceElevated)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Add / Switch Device", color = TvTextPrimary) },
+                                        leadingIcon = { Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = TvPrimary) },
+                                        onClick = {
+                                            showDeviceMenu = false
+                                            onAddDevice()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Settings", color = TvTextPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = TvTextSecondary) },
+                                        onClick = {
+                                            showDeviceMenu = false
+                                            onOpenSettings()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Disconnect DVR", color = TvErrorCrimson) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = TvErrorCrimson) },
+                                        onClick = {
+                                            showDeviceMenu = false
+                                            onDisconnect()
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1504,7 +1629,7 @@ private fun QuadLiveView(
             .fillMaxSize()
             .then(if (isQuadImmersive) Modifier.padding(4.dp) else Modifier)
     ) {
-        if (!isQuadImmersive) {
+        if (!isQuadImmersive && !isPortraitCompact) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

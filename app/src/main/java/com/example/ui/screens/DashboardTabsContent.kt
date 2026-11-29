@@ -135,24 +135,26 @@ fun EventsTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    text = "Events",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TvTextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                LiveStatusBadge(
-                    label = if (isMotionMonitoring) "Active" else "Paused",
-                    isLive = isMotionMonitoring
-                )
-            }
+            Text(
+                text = "Events",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TvTextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            LiveStatusBadge(
+                label = if (isMotionMonitoring) "Active" else "Paused",
+                isLive = isMotionMonitoring
+            )
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            item {
                 TvActionChip(
                     label = if (isMotionMonitoring) "Monitoring On" else "Paused",
                     icon = if (isMotionMonitoring) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
@@ -160,6 +162,8 @@ fun EventsTabContent(
                     onClick = onToggleMotionMonitoring,
                     modifier = Modifier.testTag("events_toggle_monitor_button")
                 )
+            }
+            item {
                 TvActionChip(
                     label = "Test Alert",
                     icon = Icons.Rounded.NotificationsActive,
@@ -179,12 +183,16 @@ fun EventsTabContent(
                     },
                     modifier = Modifier.testTag("events_test_alert_button")
                 )
+            }
+            item {
                 TvActionChip(
                     label = "Alert Rules",
                     icon = Icons.Rounded.Settings,
                     onClick = onOpenSettings
                 )
-                if (recentAlerts.isNotEmpty()) {
+            }
+            if (recentAlerts.isNotEmpty()) {
+                item {
                     TvActionChip(
                         label = "Clear",
                         icon = Icons.Rounded.DeleteSweep,

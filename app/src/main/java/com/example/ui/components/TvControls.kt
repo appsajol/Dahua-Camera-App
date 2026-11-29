@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.TvBorderSubtle
@@ -163,7 +164,10 @@ fun TvPrimaryButton(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
                 color = resolvedColor,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -227,6 +231,9 @@ fun TvActionChip(
             Text(
                 text = label,
                 color = resolvedColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = if (largeMode) {
                     MaterialTheme.typography.labelLarge.copy(
                         fontSize = 15.sp,

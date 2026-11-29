@@ -117,6 +117,7 @@ import com.example.ui.components.CameraLightModeGroups
 import com.example.ui.components.DualSurface
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
+import com.example.ui.components.TvIconButton
 import com.example.ui.components.lightModeAccentColor
 import com.example.ui.components.lightModeIcon
 import com.example.ui.player.RtspVideoSurface
@@ -536,9 +537,9 @@ fun LiveStreamScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         if (isCompact) {
-                            TvActionChip(
-                                label = "Back",
+                            TvIconButton(
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
                                 onClick = onBack
                             )
                         }
@@ -578,14 +579,24 @@ fun LiveStreamScreen(
                                 color = Color(0xFFCBD5E1)
                             )
                         }
-                        TvActionChip(
-                            label = if (isFullscreen) "Exit Full" else "Fullscreen",
-                            icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            selected = isFullscreen,
-                            largeMode = isLargeHud,
-                            onClick = ::toggleFullscreen,
-                            modifier = Modifier.testTag("top_fullscreen_button")
-                        )
+                        if (isCompact) {
+                            TvIconButton(
+                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
+                                selected = isFullscreen,
+                                onClick = ::toggleFullscreen,
+                                modifier = Modifier.testTag("top_fullscreen_button")
+                            )
+                        } else {
+                            TvActionChip(
+                                label = if (isFullscreen) "Exit Full" else "Fullscreen",
+                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                selected = isFullscreen,
+                                largeMode = isLargeHud,
+                                onClick = ::toggleFullscreen,
+                                modifier = Modifier.testTag("top_fullscreen_button")
+                            )
+                        }
                     }
                 }
 
