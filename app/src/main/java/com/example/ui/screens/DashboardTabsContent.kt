@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -138,12 +137,22 @@ fun EventsTabContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Events",
-                style = MaterialTheme.typography.headlineSmall,
-                color = TvTextPrimary,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "Events",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TvTextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LiveStatusBadge(
+                    label = if (isMotionMonitoring) "Active" else "Paused",
+                    isLive = isMotionMonitoring
+                )
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TvActionChip(
@@ -172,6 +181,11 @@ fun EventsTabContent(
                     },
                     modifier = Modifier.testTag("events_test_alert_button")
                 )
+                TvActionChip(
+                    label = "Alert Rules",
+                    icon = Icons.Rounded.Settings,
+                    onClick = onOpenSettings
+                )
                 if (recentAlerts.isNotEmpty()) {
                     TvActionChip(
                         label = "Clear",
@@ -181,6 +195,16 @@ fun EventsTabContent(
                     )
                 }
             }
+        }
+
+        if (!motionStatusMessage.isNullOrBlank()) {
+            Text(
+                text = motionStatusMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = TvTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -207,40 +231,6 @@ fun EventsTabContent(
                     onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
                 )
             }
-        }
-
-        // Status Card
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(TvSurface)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                LiveStatusBadge(
-                    label = if (isMotionMonitoring) "Motion Polling Active" else "Motion Polling Paused",
-                    isLive = isMotionMonitoring
-                )
-                if (!motionStatusMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = motionStatusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TvTextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            TvActionChip(
-                label = "Alert Rules",
-                icon = Icons.Rounded.Settings,
-                onClick = onOpenSettings
-            )
         }
 
         // Smart AI Detection Filter Chips (Human, Animal, Vehicle/Motor, General)
@@ -356,7 +346,7 @@ fun EventsTabContent(
                         ),
                         border = ClickableSurfaceDefaults.border(
                             border = Border(BorderStroke(1.dp, TvBorderSubtle), shape = RoundedCornerShape(12.dp)),
-                            focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(12.dp))
+                            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(12.dp))
                         )
                     ) {
                         Row(
@@ -618,7 +608,7 @@ fun MeTabContent(
                     focusedContentColor = Color.White
                 ),
                 border = ClickableSurfaceDefaults.border(
-                    focusedBorder = Border(BorderStroke(2.dp, TvPrimary), shape = RoundedCornerShape(14.dp))
+                    focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(14.dp))
                 )
             ) {
                 Row(
@@ -692,7 +682,7 @@ private fun MeToggleItem(
             focusedContentColor = Color.White
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, TvPrimary), shape = RoundedCornerShape(8.dp))
+            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(8.dp))
         )
     ) {
         Row(

@@ -159,7 +159,9 @@ class DvrViewModel(application: Application) : AndroidViewModel(application) {
                 repository.connect(last, appContext).onSuccess { liveSession ->
                     _activeSession.value = liveSession
                     _connectionState.value = ConnectionUiState.Connected(liveSession)
-                    _snapshotRefreshTick.value = System.currentTimeMillis()
+                    if (liveSession.channels != offlineSession.channels) {
+                        _snapshotRefreshTick.value = System.currentTimeMillis()
+                    }
                     if (savedSettings.autoStartMotionPolling && (liveSession.httpApiAvailable || liveSession.config.addMode == AddDeviceMode.IP_DOMAIN)) {
                         startMotionMonitoring(liveSession, savedSettings)
                     }

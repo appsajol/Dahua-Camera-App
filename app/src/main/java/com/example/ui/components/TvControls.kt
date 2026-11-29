@@ -178,6 +178,54 @@ fun TvActionChip(
 }
 
 @Composable
+fun TvIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    tint: Color = TvTextPrimary
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .size(48.dp)
+            .minimumInteractiveComponentSize(),
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color(0xFF0C4A6E) else Color(0xFF142033),
+            contentColor = if (selected) Color(0xFFBAE6FD) else tint,
+            focusedContainerColor = TvPrimary,
+            focusedContentColor = TvOnPrimary
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, if (selected) TvPrimary else TvBorderSubtle),
+                shape = RoundedCornerShape(12.dp)
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Color.White),
+                shape = RoundedCornerShape(12.dp)
+            )
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(10.dp)
+        ) {
+            val resolvedColor = TvLocalContentColor.current
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = resolvedColor,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
 fun LiveStatusBadge(
     label: String,
     isLive: Boolean = true,

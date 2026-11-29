@@ -307,7 +307,6 @@ fun CamDeckTvApp(
                         lightCommandChannels = lightCommandChannels,
                         appSettings = appSettings,
                         onToggleMute = viewModel::toggleMute,
-                        onToggleTransport = viewModel::toggleForceRtpTcpLive,
                         onCycleVideoScaleMode = viewModel::cycleVideoScaleMode,
                         onSetCameraLightMode = viewModel::setCameraLightMode,
                         onSendPtz = viewModel::sendPtz,

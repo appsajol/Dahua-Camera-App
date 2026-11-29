@@ -18,12 +18,17 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +70,12 @@ fun CameraLightSettingsCard(
         }
     }
 
+    var selectedChannelNumber by remember(displayChannels) {
+        mutableIntStateOf(displayChannels.firstOrNull()?.first ?: 1)
+    }
+    val selectedChannel = displayChannels.firstOrNull { it.first == selectedChannelNumber }
+        ?: displayChannels.first()
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -91,7 +102,7 @@ fun CameraLightSettingsCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Turns on the light based on lighting conditions (Intelligent Mode, White Light Mode, IR Mode)",
+                    text = "Intelligent Mode, White Light Mode, or IR Mode",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvTextSecondary
                 )
@@ -105,7 +116,7 @@ fun CameraLightSettingsCard(
             fontWeight = FontWeight.SemiBold
         )
 
-        val allNumbers = displayChannels.map { it.first }
+        val allNumbers = remember(displayChannels) { displayChannels.map { it.first } }
         CameraLightModeGroups(
             activeMode = null,
             testTagPrefix = "camera_light_all",
@@ -120,68 +131,82 @@ fun CameraLightSettingsCard(
             modifier = Modifier.padding(top = 4.dp)
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            displayChannels.forEach { (chNumber, chName) ->
-                val activeMode = settings.lightModeFor(chNumber)
-                val isBusy = chNumber in busyChannels
-                val chTitle = "CH ${chNumber.toString().padStart(2, '0')} • $chName"
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(displayChannels, key = { it.first }) { (chNumber, chName) ->
+                val isSelected = chNumber == selectedChannel.first
+                TvActionChip(
+                    label = "CH ${chNumber.toString().padStart(2, '0')} • $chName",
+                    icon = Icons.Rounded.Videocam,
+                    selected = isSelected,
+                    onClick = { selectedChannelNumber = chNumber },
+                    modifier = Modifier.testTag("camera_light_select_$chNumber")
+                )
+            }
+        }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(TvSurfaceElevated)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+        val chNumber = selectedChannel.first
+        val chName = selectedChannel.second
+        val activeMode = settings.lightModeFor(chNumber)
+        val isBusy = chNumber in busyChannels
+        val chTitle = "CH ${chNumber.toString().padStart(2, '0')} • $chName"
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(TvSurfaceElevated)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Videocam,
-                                contentDescription = null,
-                                tint = lightModeAccentColor(activeMode),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = chTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TvTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = activeMode.label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = lightModeAccentColor(activeMode)
-                                )
-                            }
-                        }
-
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = TvPrimary
-                            )
-                        }
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = lightModeAccentColor(activeMode),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = chTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TvTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = activeMode.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = lightModeAccentColor(activeMode)
+                        )
                     }
+                }
 
-                    CameraLightModeGroups(
-                        activeMode = activeMode,
-                        testTagPrefix = "camera_light_$chNumber",
-                        onSelectMode = { mode -> onSetCameraLightMode(chNumber, mode) }
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = TvPrimary
                     )
                 }
             }
+
+            CameraLightModeGroups(
+                activeMode = activeMode,
+                testTagPrefix = "camera_light_$chNumber",
+                onSelectMode = { mode -> onSetCameraLightMode(chNumber, mode) }
+            )
         }
     }
 }

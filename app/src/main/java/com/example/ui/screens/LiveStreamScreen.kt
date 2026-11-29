@@ -62,7 +62,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sd
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -153,7 +152,6 @@ fun LiveStreamScreen(
     lightCommandChannels: Set<Int> = emptySet(),
     appSettings: AppSettings,
     onToggleMute: () -> Unit,
-    onToggleTransport: () -> Unit,
     onCycleVideoScaleMode: () -> Unit,
     onSetCameraLightMode: (Int, CameraLightMode) -> Unit = { _, _ -> },
     onSendPtz: (channel: Int, command: PtzCommand, start: Boolean) -> Unit,
@@ -614,7 +612,7 @@ fun LiveStreamScreen(
                     ) {
                         item {
                             TvActionChip(
-                                label = "Prev CH",
+                                label = "Prev",
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 largeMode = isLargeHud,
                                 onClick = { switchChannel(-1) },
@@ -625,7 +623,7 @@ fun LiveStreamScreen(
                         }
                         item {
                             TvActionChip(
-                                label = "Next CH",
+                                label = "Next",
                                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
                                 largeMode = isLargeHud,
                                 onClick = { switchChannel(+1) },
@@ -634,7 +632,46 @@ fun LiveStreamScreen(
                         }
                         item {
                             TvActionChip(
-                                label = "Light: ${activeLightMode.shortLabel}",
+                                label = if (isPaused) "Play" else "Pause",
+                                icon = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                selected = isPaused,
+                                largeMode = isLargeHud,
+                                onClick = {
+                                    isPaused = !isPaused
+                                    scheduleAutoHide()
+                                },
+                                modifier = Modifier.testTag("pause_play_button")
+                            )
+                        }
+                        item {
+                            TvActionChip(
+                                label = if (appSettings.isMuted) "Unmute" else "Mute",
+                                icon = if (appSettings.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                selected = appSettings.isMuted,
+                                largeMode = isLargeHud,
+                                onClick = {
+                                    onToggleMute()
+                                    scheduleAutoHide()
+                                },
+                                modifier = Modifier.testTag("mute_toggle_button")
+                            )
+                        }
+                        item {
+                            TvActionChip(
+                                label = if (activeQuality == StreamQuality.MAIN) "HD" else "SD",
+                                icon = if (activeQuality == StreamQuality.MAIN) Icons.Rounded.Hd else Icons.Rounded.Sd,
+                                selected = activeQuality == StreamQuality.MAIN,
+                                largeMode = isLargeHud,
+                                onClick = {
+                                    activeQuality = if (activeQuality == StreamQuality.MAIN) StreamQuality.SUB else StreamQuality.MAIN
+                                    scheduleAutoHide()
+                                },
+                                modifier = Modifier.testTag("stream_quality_button")
+                            )
+                        }
+                        item {
+                            TvActionChip(
+                                label = "Light",
                                 icon = lightModeIcon(activeLightMode),
                                 selected = showLightPanel || (!isLightOn && activeLightMode != CameraLightMode.OFF && activeLightMode != CameraLightMode.IR_DISABLE),
                                 highlightAmber = isLightOn,
@@ -653,46 +690,7 @@ fun LiveStreamScreen(
                         }
                         item {
                             TvActionChip(
-                                label = if (appSettings.isMuted) "Unmute" else "Mute",
-                                icon = if (appSettings.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                selected = appSettings.isMuted,
-                                largeMode = isLargeHud,
-                                onClick = {
-                                    onToggleMute()
-                                    scheduleAutoHide()
-                                },
-                                modifier = Modifier.testTag("mute_toggle_button")
-                            )
-                        }
-                        item {
-                            TvActionChip(
-                                label = if (activeQuality == StreamQuality.MAIN) "Main HD" else "Sub SD",
-                                icon = if (activeQuality == StreamQuality.MAIN) Icons.Rounded.Hd else Icons.Rounded.Sd,
-                                selected = activeQuality == StreamQuality.MAIN,
-                                largeMode = isLargeHud,
-                                onClick = {
-                                    activeQuality = if (activeQuality == StreamQuality.MAIN) StreamQuality.SUB else StreamQuality.MAIN
-                                    scheduleAutoHide()
-                                },
-                                modifier = Modifier.testTag("stream_quality_button")
-                            )
-                        }
-                        item {
-                            TvActionChip(
-                                label = if (isPaused) "Play" else "Pause",
-                                icon = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                selected = isPaused,
-                                largeMode = isLargeHud,
-                                onClick = {
-                                    isPaused = !isPaused
-                                    scheduleAutoHide()
-                                },
-                                modifier = Modifier.testTag("pause_play_button")
-                            )
-                        }
-                        item {
-                            TvActionChip(
-                                label = "Snapshot",
+                                label = "Snap",
                                 icon = Icons.Rounded.CameraAlt,
                                 largeMode = isLargeHud,
                                 onClick = {
@@ -704,17 +702,7 @@ fun LiveStreamScreen(
                         }
                         item {
                             TvActionChip(
-                                label = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
-                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                selected = isFullscreen,
-                                largeMode = isLargeHud,
-                                onClick = ::toggleFullscreen,
-                                modifier = Modifier.testTag("fullscreen_toggle_button")
-                            )
-                        }
-                        item {
-                            TvActionChip(
-                                label = "Scale: ${videoScaleMode.label}",
+                                label = videoScaleMode.label,
                                 icon = Icons.Rounded.AspectRatio,
                                 selected = videoScaleMode != VideoScaleMode.FIT,
                                 largeMode = isLargeHud,
@@ -727,20 +715,7 @@ fun LiveStreamScreen(
                         }
                         item {
                             TvActionChip(
-                                label = if (forceRtpTcp) "RTP / TCP" else "RTP / UDP",
-                                icon = Icons.Rounded.Security,
-                                selected = forceRtpTcp,
-                                largeMode = isLargeHud,
-                                onClick = {
-                                    onToggleTransport()
-                                    scheduleAutoHide()
-                                },
-                                modifier = Modifier.testTag("transport_toggle_button")
-                            )
-                        }
-                        item {
-                            TvActionChip(
-                                label = "Reconnect",
+                                label = "Reload",
                                 icon = Icons.Rounded.Refresh,
                                 largeMode = isLargeHud,
                                 onClick = {
@@ -754,7 +729,7 @@ fun LiveStreamScreen(
                         if (currentChannel.supportsPtz) {
                             item {
                                 TvActionChip(
-                                    label = if (showPtzPanel) "Hide PTZ" else "PTZ",
+                                    label = "PTZ",
                                     icon = Icons.Rounded.ControlCamera,
                                     selected = showPtzPanel,
                                     largeMode = isLargeHud,

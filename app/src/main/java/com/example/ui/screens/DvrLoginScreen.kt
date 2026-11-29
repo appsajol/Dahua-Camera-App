@@ -115,6 +115,7 @@ import com.example.data.LanScanState
 import com.example.ui.LoginFormState
 import com.example.ui.components.LiveStatusBadge
 import com.example.ui.components.TvActionChip
+import com.example.ui.components.TvIconButton
 import com.example.ui.components.TvPrimaryButton
 import com.example.ui.theme.TvBackground
 import com.example.ui.theme.TvBorderSubtle
@@ -201,27 +202,21 @@ fun DvrLoginScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
+                        TvIconButton(
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = when {
+                                canGoBack -> "Back to My Device"
+                                savedProfiles.isNotEmpty() -> "Saved Devices"
+                                else -> "Settings"
+                            },
                             onClick = {
                                 when {
                                     canGoBack -> onBackClick()
                                     savedProfiles.isNotEmpty() -> showSavedDevicesSheet = !showSavedDevicesSheet
                                     else -> onOpenSettings()
                                 }
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = when {
-                                    canGoBack -> "Back to My Device"
-                                    savedProfiles.isNotEmpty() -> "Saved Devices"
-                                    else -> "Settings"
-                                },
-                                tint = TvTextPrimary,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
+                            }
+                        )
                     }
 
                     Text(
@@ -231,32 +226,23 @@ fun DvrLoginScreen(
                         fontWeight = FontWeight.Medium
                     )
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TvIconButton(
+                            icon = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
                             onClick = onOpenSettings,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                                tint = TvTextSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                            modifier = Modifier.testTag("settings_button")
+                        )
 
                         val isConnecting = connectionState is ConnectionUiState.Connecting
-                        Text(
-                            text = if (isConnecting) "Saving..." else "Save",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (isConnecting) TvTextMuted else TvPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !isConnecting, onClick = onConnectClick)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("connect_button")
+                        TvActionChip(
+                            label = if (isConnecting) "Saving..." else "Save",
+                            selected = !isConnecting,
+                            onClick = { if (!isConnecting) onConnectClick() },
+                            modifier = Modifier.testTag("connect_button")
                         )
                     }
                 }
@@ -908,7 +894,7 @@ private fun AddDeviceFormContent(
             ),
             border = ClickableSurfaceDefaults.border(
                 border = Border(BorderStroke(1.dp, TvBorderSubtle.copy(alpha = 0.45f)), shape = RoundedCornerShape(10.dp)),
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(10.dp))
+                focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(10.dp))
             )
         ) {
             Row(
@@ -1067,7 +1053,7 @@ private fun LocalNetworkScanSection(
                 focusedContentColor = Color.White
             ),
             border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(10.dp))
+                focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(10.dp))
             )
         ) {
             Row(
@@ -1190,7 +1176,7 @@ private fun LocalNetworkScanSection(
                                 BorderStroke(1.dp, if (isSelected) TvPrimary else TvBorderSubtle),
                                 shape = RoundedCornerShape(10.dp)
                             ),
-                            focusedBorder = Border(BorderStroke(2.5.dp, TvPrimary), shape = RoundedCornerShape(10.dp))
+                            focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(10.dp))
                         )
                     ) {
                         Row(
@@ -1278,7 +1264,7 @@ private fun AddDeviceTextRow(
                 if (isFocused) {
                     Modifier
                         .background(TvSurfaceElevated)
-                        .border(1.5.dp, TvPrimary)
+                        .border(2.5.dp, Color.White)
                 } else {
                     Modifier
                 }

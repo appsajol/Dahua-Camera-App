@@ -1,7 +1,6 @@
 package com.example.ui.player
 
 import android.graphics.Bitmap
-import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
@@ -28,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,7 +70,7 @@ fun RtspVideoSurface(
     forceRtpTcp: Boolean,
     reconnectTrigger: Int = 0,
     muteAudio: Boolean = false,
-    volumeLevel: Float = 1.0f, // 0.0f..2.0f (>1.0f applies LoudnessEnhancer gain boost)
+    volumeLevel: Float = 1.0f,
     scaleMode: VideoScaleMode = VideoScaleMode.FIT,
     isPaused: Boolean = false,
     captureSnapshotTrigger: Int = 0,
@@ -85,7 +83,6 @@ fun RtspVideoSurface(
     val context = LocalContext.current
     var playbackState by remember { mutableStateOf<StreamPlaybackState>(StreamPlaybackState.Connecting) }
     var videoResolution by remember { mutableStateOf(0 to 0) }
-    var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     val exoPlayer = remember(context, compactErrorOverlay) {
@@ -99,24 +96,25 @@ fun RtspVideoSurface(
         val loadControl = if (compactErrorOverlay) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 450,
-                    /* maxBufferMs = */ 1200,
-                    /* bufferForPlaybackMs = */ 200,
-                    /* bufferForPlaybackAfterRebufferMs = */ 400
+                    /* minBufferMs = */ 350,
+                    /* maxBufferMs = */ 900,
+                    /* bufferForPlaybackMs = */ 150,
+                    /* bufferForPlaybackAfterRebufferMs = */ 300
                 )
-                .setTargetBufferBytes(512 * 1024)
+                .setTargetBufferBytes(384 * 1024)
                 .setBackBuffer(0, false)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         } else {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 1200,
-                    /* maxBufferMs = */ 2500,
-                    /* bufferForPlaybackMs = */ 350,
-                    /* bufferForPlaybackAfterRebufferMs = */ 700
+                    /* minBufferMs = */ 900,
+                    /* maxBufferMs = */ 2000,
+                    /* bufferForPlaybackMs = */ 250,
+                    /* bufferForPlaybackAfterRebufferMs = */ 500
                 )
                 .setBackBuffer(0, false)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         }
 
@@ -125,8 +123,6 @@ fun RtspVideoSurface(
             .setLoadControl(loadControl)
             .build()
     }
-
-    var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -150,10 +146,6 @@ fun RtspVideoSurface(
                 }
             }
 
-            override fun onAudioSessionIdChanged(newSessionId: Int) {
-                audioSessionId = newSessionId
-            }
-
             override fun onTracksChanged(tracks: Tracks) {
                 val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
                 onAudioAvailabilityChanged(hasAudio)
@@ -168,31 +160,13 @@ fun RtspVideoSurface(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            runCatching { loudnessEnhancer?.release() }
-            loudnessEnhancer = null
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
     }
 
-    val needsBoost = !muteAudio && volumeLevel > 1.01f
-
-    // Only allocate native LoudnessEnhancer DSP when audio is unmuted and boost > 100%
-    DisposableEffect(audioSessionId, needsBoost) {
-        runCatching { loudnessEnhancer?.release() }
-        loudnessEnhancer = if (needsBoost && audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
-            runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
-        } else {
-            null
-        }
-        onDispose {
-            runCatching { loudnessEnhancer?.release() }
-            loudnessEnhancer = null
-        }
-    }
-
-    // Apply deep volume control and skip audio track decoding on muted multi-view tiles
-    LaunchedEffect(muteAudio, volumeLevel, loudnessEnhancer, compactErrorOverlay) {
+    // Apply mute/unmute and skip audio track decoding on muted multi-view tiles
+    LaunchedEffect(muteAudio, volumeLevel, compactErrorOverlay) {
         val disableAudio = muteAudio || volumeLevel <= 0.001f
         if (compactErrorOverlay) {
             val alreadyDisabled = exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)
@@ -203,26 +177,7 @@ fun RtspVideoSurface(
                     .build()
             }
         }
-        if (disableAudio) {
-            exoPlayer.volume = 0f
-            runCatching { loudnessEnhancer?.enabled = false }
-        } else {
-            val clamped = volumeLevel.coerceIn(0f, 2f)
-            exoPlayer.volume = clamped.coerceAtMost(1f)
-            val enhancer = loudnessEnhancer
-            if (enhancer != null) {
-                runCatching {
-                    if (clamped > 1.01f) {
-                        val boostMb = ((clamped - 1f) * 1200f).toInt().coerceIn(0, 1200)
-                        enhancer.setTargetGain(boostMb)
-                        enhancer.enabled = true
-                    } else {
-                        enhancer.setTargetGain(0)
-                        enhancer.enabled = false
-                    }
-                }
-            }
-        }
+        exoPlayer.volume = if (disableAudio) 0f else volumeLevel.coerceIn(0f, 1f)
     }
 
     LaunchedEffect(rtspUrl, forceRtpTcp, reconnectTrigger) {

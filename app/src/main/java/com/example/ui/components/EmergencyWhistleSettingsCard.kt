@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
@@ -96,6 +98,12 @@ fun EmergencyWhistleSettingsCard(
             (1..count).map { ch -> ch to "Camera ${ch.toString().padStart(2, '0')}" }
         }
     }
+
+    var selectedChannelNumber by remember(displayChannels) {
+        mutableIntStateOf(displayChannels.firstOrNull()?.first ?: 1)
+    }
+    val selectedChannel = displayChannels.firstOrNull { it.first == selectedChannelNumber }
+        ?: displayChannels.first()
 
     var editingTarget by remember { mutableStateOf<TimeEditTarget?>(null) }
 
@@ -249,138 +257,152 @@ fun EmergencyWhistleSettingsCard(
             modifier = Modifier.padding(top = 4.dp)
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            displayChannels.forEach { (chNumber, chName) ->
-                val schedule = settings.whistleScheduleFor(chNumber)
-                val is24Hours = (schedule.startMinutes % 1440) == (schedule.endMinutes % 1440)
-                val chTitle = "CH ${chNumber.toString().padStart(2, '0')} • $chName"
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(displayChannels, key = { it.first }) { (chNumber, chName) ->
+                val isSelected = chNumber == selectedChannel.first
+                TvActionChip(
+                    label = "CH ${chNumber.toString().padStart(2, '0')} • $chName",
+                    icon = Icons.Rounded.Videocam,
+                    selected = isSelected,
+                    onClick = { selectedChannelNumber = chNumber },
+                    modifier = Modifier.testTag("whistle_camera_select_$chNumber")
+                )
+            }
+        }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(TvSurfaceElevated)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        onClick = { onSetCameraWhistleEnabled(chNumber, !schedule.enabled) },
+        val chNumber = selectedChannel.first
+        val chName = selectedChannel.second
+        val schedule = settings.whistleScheduleFor(chNumber)
+        val is24Hours = (schedule.startMinutes % 1440) == (schedule.endMinutes % 1440)
+        val chTitle = "CH ${chNumber.toString().padStart(2, '0')} • $chName"
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(TvSurfaceElevated)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = { onSetCameraWhistleEnabled(chNumber, !schedule.enabled) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("whistle_camera_toggle_$chNumber"),
+                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent,
+                    contentColor = TvTextPrimary,
+                    focusedContainerColor = TvSurfaceVariant,
+                    focusedContentColor = Color.White
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = RoundedCornerShape(10.dp))
+                )
+            ) {
+                val rowTextColor = TvLocalContentColor.current
+                CompositionLocalProvider(LocalContentColor provides rowTextColor) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("whistle_camera_toggle_$chNumber"),
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = Color.Transparent,
-                            contentColor = TvTextPrimary,
-                            focusedContainerColor = TvSurfaceVariant,
-                            focusedContentColor = Color.White
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            focusedBorder = Border(BorderStroke(2.dp, TvPrimary), shape = RoundedCornerShape(10.dp))
-                        )
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val rowTextColor = TvLocalContentColor.current
-                        CompositionLocalProvider(LocalContentColor provides rowTextColor) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Videocam,
-                                        contentDescription = null,
-                                        tint = if (schedule.enabled && settings.emergencyWhistleEnabled) TvWarningAmber else TvTextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = chTitle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = rowTextColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (schedule.enabled) {
-                                                "Active Window: ${schedule.formattedWindow()}"
-                                            } else {
-                                                "Whistle disabled for this camera"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (schedule.enabled) TvLiveEmerald else TvTextSecondary
-                                        )
-                                    }
-                                }
-
-                                Switch(
-                                    checked = schedule.enabled,
-                                    onCheckedChange = null,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = TvBackground,
-                                        checkedTrackColor = TvPrimary,
-                                        uncheckedThumbColor = TvTextSecondary,
-                                        uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
-                                    )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = if (schedule.enabled && settings.emergencyWhistleEnabled) TvWarningAmber else TvTextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = chTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = rowTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (schedule.enabled) {
+                                        "Active Window: ${schedule.formattedWindow()}"
+                                    } else {
+                                        "Whistle disabled for this camera"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (schedule.enabled) TvLiveEmerald else TvTextSecondary
                                 )
                             }
                         }
-                    }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TimeSlotChip(
-                            prefix = "From",
-                            timeText = CameraWhistleSchedule.formatMinutes12h(schedule.startMinutes),
-                            enabled = schedule.enabled,
-                            onClick = {
-                                editingTarget = TimeEditTarget(
-                                    channelNumber = chNumber,
-                                    channelTitle = chTitle,
-                                    isStartTime = true,
-                                    initialMinutes = schedule.startMinutes
-                                )
-                            },
-                            modifier = Modifier.testTag("whistle_start_time_$chNumber")
-                        )
-
-                        TimeSlotChip(
-                            prefix = "To",
-                            timeText = CameraWhistleSchedule.formatMinutes12h(schedule.endMinutes),
-                            enabled = schedule.enabled,
-                            onClick = {
-                                editingTarget = TimeEditTarget(
-                                    channelNumber = chNumber,
-                                    channelTitle = chTitle,
-                                    isStartTime = false,
-                                    initialMinutes = schedule.endMinutes
-                                )
-                            },
-                            modifier = Modifier.testTag("whistle_end_time_$chNumber")
-                        )
-
-                        TvActionChip(
-                            label = if (is24Hours) "24h: ON" else "24h",
-                            selected = is24Hours && schedule.enabled,
-                            onClick = {
-                                if (is24Hours) {
-                                    onSetCameraWhistleWindow(chNumber, 22 * 60, 6 * 60)
-                                } else {
-                                    onSetCameraWhistleWindow(chNumber, 0, 0)
-                                }
-                            },
-                            modifier = Modifier.testTag("whistle_24h_toggle_$chNumber")
+                        Switch(
+                            checked = schedule.enabled,
+                            onCheckedChange = null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = TvBackground,
+                                checkedTrackColor = TvPrimary,
+                                uncheckedThumbColor = TvTextSecondary,
+                                uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
+                            )
                         )
                     }
                 }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TimeSlotChip(
+                    prefix = "From",
+                    timeText = CameraWhistleSchedule.formatMinutes12h(schedule.startMinutes),
+                    enabled = schedule.enabled,
+                    onClick = {
+                        editingTarget = TimeEditTarget(
+                            channelNumber = chNumber,
+                            channelTitle = chTitle,
+                            isStartTime = true,
+                            initialMinutes = schedule.startMinutes
+                        )
+                    },
+                    modifier = Modifier.testTag("whistle_start_time_$chNumber")
+                )
+
+                TimeSlotChip(
+                    prefix = "To",
+                    timeText = CameraWhistleSchedule.formatMinutes12h(schedule.endMinutes),
+                    enabled = schedule.enabled,
+                    onClick = {
+                        editingTarget = TimeEditTarget(
+                            channelNumber = chNumber,
+                            channelTitle = chTitle,
+                            isStartTime = false,
+                            initialMinutes = schedule.endMinutes
+                        )
+                    },
+                    modifier = Modifier.testTag("whistle_end_time_$chNumber")
+                )
+
+                TvActionChip(
+                    label = if (is24Hours) "24h: ON" else "24h",
+                    selected = is24Hours && schedule.enabled,
+                    onClick = {
+                        if (is24Hours) {
+                            onSetCameraWhistleWindow(chNumber, 22 * 60, 6 * 60)
+                        } else {
+                            onSetCameraWhistleWindow(chNumber, 0, 0)
+                        }
+                    },
+                    modifier = Modifier.testTag("whistle_24h_toggle_$chNumber")
+                )
             }
         }
     }
