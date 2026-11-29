@@ -3,13 +3,18 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,7 +22,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,33 +31,33 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Sensors
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +69,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.AppSettings
@@ -74,18 +80,47 @@ import com.example.data.MotionSensitivity
 import com.example.ui.components.CameraLightSettingsCard
 import com.example.ui.components.DualSurface
 import com.example.ui.components.EmergencyWhistleSettingsCard
+import com.example.ui.components.MotionDetectionSettingsCard
+import com.example.ui.components.SettingsSwitchRow
 import com.example.ui.components.TvActionChip
 import com.example.ui.theme.TvBackground
 import com.example.ui.theme.TvBorderSubtle
+import com.example.ui.theme.TvErrorCrimson
 import com.example.ui.theme.TvLiveEmerald
 import com.example.ui.theme.TvPrimary
-import com.example.ui.theme.TvPrimaryContainer
 import com.example.ui.theme.TvSurface
 import com.example.ui.theme.TvSurfaceElevated
 import com.example.ui.theme.TvSurfaceVariant
 import com.example.ui.theme.TvTextPrimary
 import com.example.ui.theme.TvTextSecondary
 import com.example.ui.theme.TvWarningAmber
+
+private enum class SettingsSection(
+    val title: String,
+    val testTag: String,
+    val icon: ImageVector
+) {
+    ALERTS_AUDIO(
+        title = "Alerts & Audio",
+        testTag = "settings_menu_alerts_audio",
+        icon = Icons.Rounded.NotificationsActive
+    ),
+    MOTION_DETECTION(
+        title = "Motion Detection & Sensitivity",
+        testTag = "settings_menu_motion_detection",
+        icon = Icons.Rounded.Sensors
+    ),
+    EMERGENCY_WHISTLE(
+        title = "Emergency Whistle Alarm",
+        testTag = "settings_menu_emergency_whistle",
+        icon = Icons.Rounded.Campaign
+    ),
+    CAMERA_LIGHT(
+        title = "Camera Light Control",
+        testTag = "settings_menu_camera_lights",
+        icon = Icons.Rounded.Lightbulb
+    )
+}
 
 @Composable
 fun SettingsScreen(
@@ -116,7 +151,17 @@ fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
+    var activeSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+
+    val navigateBack: () -> Unit = {
+        if (activeSection != null) {
+            activeSection = null
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler { navigateBack() }
 
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -128,10 +173,22 @@ fun SettingsScreen(
         onSetPushNotifications(granted)
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(activeSection) {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         runCatching { initialButtonFocusRequester.requestFocus() }
+    }
+
+    val requestPushToggle: () -> Unit = {
+        val target = !settings.pushNotificationsEnabled
+        if (target &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onSetPushNotifications(target)
+        }
     }
 
     BoxWithConstraints(
@@ -140,9 +197,9 @@ fun SettingsScreen(
             .background(TvBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        val isTvWide = maxWidth >= 820.dp
         val isCompact = maxWidth < 680.dp
         val horizontalPadding = if (isCompact) 16.dp else 32.dp
+        val maxContentWidth = 860.dp
 
         Column(
             modifier = Modifier
@@ -154,30 +211,38 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 1240.dp)
+                    .widthIn(max = maxContentWidth)
                     .clip(RoundedCornerShape(16.dp))
                     .background(TvSurface)
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Settings",
+                        text = activeSection?.title ?: "Settings",
                         style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                        color = TvTextPrimary
+                        color = TvTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Smart motion sensitivity, notifications, emergency whistle, and camera light control",
+                        text = if (activeSection != null) {
+                            "Settings / ${activeSection?.title}"
+                        } else {
+                            "Choose a category below to configure"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = TvTextSecondary
+                        color = TvTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 TvActionChip(
-                    label = "Back",
+                    label = if (activeSection != null) "Menu" else "Back",
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    onClick = onBack,
+                    onClick = navigateBack,
                     modifier = Modifier
                         .focusRequester(initialButtonFocusRequester)
                         .testTag("settings_back_button")
@@ -186,130 +251,87 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            val requestPushToggle: () -> Unit = {
-                val target = !settings.pushNotificationsEnabled
-                if (target &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    onSetPushNotifications(target)
-                }
-            }
-
-            if (isTvWide) {
-                // Two-pane TV Compose layout for D-pad remote ergonomics
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 1240.dp)
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.48f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        NotificationsSettingsCard(
-                            settings = settings,
-                            activeChannels = activeChannels,
-                            fallbackChannelCount = fallbackChannelCount,
-                            isMotionMonitoringActive = isMotionMonitoringActive,
-                            motionStatusMessage = motionStatusMessage,
-                            onTogglePush = requestPushToggle,
-                            onSetToastAlerts = onSetToastAlerts,
-                            onToggleMute = onToggleMute,
-                            onSetDetectHuman = onSetDetectHuman,
-                            onSetDetectAnimal = onSetDetectAnimal,
-                            onSetDetectVehicle = onSetDetectVehicle,
-                            onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                            onSetMotionSensitivity = onSetMotionSensitivity,
-                            onCycleAlertCooldown = onCycleAlertCooldown,
-                            onToggleMutedMotionChannel = onToggleMutedMotionChannel
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(0.52f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        EmergencyWhistleSettingsCard(
-                            settings = settings,
-                            activeChannels = activeChannels,
-                            fallbackChannelCount = fallbackChannelCount,
-                            isWhistlePlaying = isWhistlePlaying,
-                            onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
-                            onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
-                            onSetCameraWhistleWindow = onSetCameraWhistleWindow,
-                            onApplyWindowToAll = onApplyWhistleWindowToAll,
-                            onToggleTestWhistle = onToggleTestWhistle
-                        )
-
-                        CameraLightSettingsCard(
-                            settings = settings,
-                            activeChannels = activeChannels,
-                            fallbackChannelCount = fallbackChannelCount,
-                            busyChannels = lightCommandChannels,
-                            onSetCameraLightMode = onSetCameraLightMode,
-                            onSetAllCamerasLightMode = onSetAllCamerasLightMode
-                        )
-                    }
-                }
-            } else {
-                // Single-column scrollable layout for phones and narrow windows
+            AnimatedContent(
+                targetState = activeSection,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                },
+                label = "settings_section_transition",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = maxContentWidth)
+                    .weight(1f)
+            ) { currentSection ->
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 760.dp)
-                        .weight(1f)
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    NotificationsSettingsCard(
-                        settings = settings,
-                        activeChannels = activeChannels,
-                        fallbackChannelCount = fallbackChannelCount,
-                        isMotionMonitoringActive = isMotionMonitoringActive,
-                        motionStatusMessage = motionStatusMessage,
-                        onTogglePush = requestPushToggle,
-                        onSetToastAlerts = onSetToastAlerts,
-                        onToggleMute = onToggleMute,
-                        onSetDetectHuman = onSetDetectHuman,
-                        onSetDetectAnimal = onSetDetectAnimal,
-                        onSetDetectVehicle = onSetDetectVehicle,
-                        onSetDetectGeneralMotion = onSetDetectGeneralMotion,
-                        onSetMotionSensitivity = onSetMotionSensitivity,
-                        onCycleAlertCooldown = onCycleAlertCooldown,
-                        onToggleMutedMotionChannel = onToggleMutedMotionChannel
-                    )
+                    when (currentSection) {
+                        null -> {
+                            SettingsCategoryList(
+                                settings = settings,
+                                activeChannels = activeChannels,
+                                fallbackChannelCount = fallbackChannelCount,
+                                isMotionMonitoringActive = isMotionMonitoringActive,
+                                motionStatusMessage = motionStatusMessage,
+                                isWhistlePlaying = isWhistlePlaying,
+                                onSelectSection = { activeSection = it }
+                            )
+                        }
 
-                    EmergencyWhistleSettingsCard(
-                        settings = settings,
-                        activeChannels = activeChannels,
-                        fallbackChannelCount = fallbackChannelCount,
-                        isWhistlePlaying = isWhistlePlaying,
-                        onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
-                        onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
-                        onSetCameraWhistleWindow = onSetCameraWhistleWindow,
-                        onApplyWindowToAll = onApplyWhistleWindowToAll,
-                        onToggleTestWhistle = onToggleTestWhistle
-                    )
+                        SettingsSection.ALERTS_AUDIO -> {
+                            AlertsAndAudioSettingsCard(
+                                settings = settings,
+                                activeChannels = activeChannels,
+                                fallbackChannelCount = fallbackChannelCount,
+                                isMotionMonitoringActive = isMotionMonitoringActive,
+                                motionStatusMessage = motionStatusMessage,
+                                onTogglePush = requestPushToggle,
+                                onSetToastAlerts = onSetToastAlerts,
+                                onToggleMute = onToggleMute,
+                                onCycleAlertCooldown = onCycleAlertCooldown,
+                                onToggleMutedMotionChannel = onToggleMutedMotionChannel
+                            )
+                        }
 
-                    CameraLightSettingsCard(
-                        settings = settings,
-                        activeChannels = activeChannels,
-                        fallbackChannelCount = fallbackChannelCount,
-                        busyChannels = lightCommandChannels,
-                        onSetCameraLightMode = onSetCameraLightMode,
-                        onSetAllCamerasLightMode = onSetAllCamerasLightMode
-                    )
+                        SettingsSection.MOTION_DETECTION -> {
+                            MotionDetectionSettingsCard(
+                                settings = settings,
+                                onSetDetectHuman = onSetDetectHuman,
+                                onSetDetectAnimal = onSetDetectAnimal,
+                                onSetDetectVehicle = onSetDetectVehicle,
+                                onSetDetectGeneralMotion = onSetDetectGeneralMotion,
+                                onSetMotionSensitivity = onSetMotionSensitivity
+                            )
+                        }
+
+                        SettingsSection.EMERGENCY_WHISTLE -> {
+                            EmergencyWhistleSettingsCard(
+                                settings = settings,
+                                activeChannels = activeChannels,
+                                fallbackChannelCount = fallbackChannelCount,
+                                isWhistlePlaying = isWhistlePlaying,
+                                onSetMasterWhistleEnabled = onSetEmergencyWhistleEnabled,
+                                onSetCameraWhistleEnabled = onSetCameraWhistleEnabled,
+                                onSetCameraWhistleWindow = onSetCameraWhistleWindow,
+                                onApplyWindowToAll = onApplyWhistleWindowToAll,
+                                onToggleTestWhistle = onToggleTestWhistle
+                            )
+                        }
+
+                        SettingsSection.CAMERA_LIGHT -> {
+                            CameraLightSettingsCard(
+                                settings = settings,
+                                activeChannels = activeChannels,
+                                fallbackChannelCount = fallbackChannelCount,
+                                busyChannels = lightCommandChannels,
+                                onSetCameraLightMode = onSetCameraLightMode,
+                                onSetAllCamerasLightMode = onSetAllCamerasLightMode
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -318,9 +340,227 @@ fun SettingsScreen(
     }
 }
 
+@Composable
+private fun SettingsCategoryList(
+    settings: AppSettings,
+    activeChannels: List<CameraChannel>,
+    fallbackChannelCount: Int,
+    isMotionMonitoringActive: Boolean,
+    motionStatusMessage: String?,
+    isWhistlePlaying: Boolean,
+    onSelectSection: (SettingsSection) -> Unit
+) {
+    val totalChannels = if (activeChannels.isNotEmpty()) {
+        activeChannels.size
+    } else {
+        fallbackChannelCount.coerceIn(4, 16)
+    }
+
+    val cooldownLabel = if (settings.alertCooldownSeconds >= 60 && settings.alertCooldownSeconds % 60 == 0) {
+        "${settings.alertCooldownSeconds / 60}m"
+    } else {
+        "${settings.alertCooldownSeconds}s"
+    }
+
+    val alertsSummary = buildList {
+        add(if (settings.pushNotificationsEnabled) "Push On" else "Push Off")
+        add(if (settings.toastAlertsEnabled) "Toast On" else "Toast Off")
+        add(if (settings.isMuted) "Audio Muted" else "Audio On")
+        add("$cooldownLabel cooldown")
+    }.joinToString(" • ")
+
+    val motionCategories = buildList {
+        if (settings.detectHuman) add("Human")
+        if (settings.detectAnimal) add("Animal")
+        if (settings.detectVehicle) add("Vehicle")
+        if (settings.detectGeneralMotion) add("General")
+    }.ifEmpty { listOf("None") }.joinToString(", ")
+
+    val motionSummary = "$motionCategories • Sensitivity: ${settings.motionSensitivity.label}"
+
+    val armedWhistleCameras = (1..totalChannels).count { ch ->
+        settings.whistleScheduleFor(ch).enabled
+    }
+    val whistleSummary = when {
+        isWhistlePlaying -> "Whistle siren sounding now"
+        settings.emergencyWhistleEnabled -> "Armed for $armedWhistleCameras of $totalChannels cameras"
+        else -> "Off — tap to enable siren schedule"
+    }
+
+    val lightSummary = "$totalChannels cameras • Intelligent, White Light, or IR control"
+
+    if (isMotionMonitoringActive && !motionStatusMessage.isNullOrBlank()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(TvSurface)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(TvLiveEmerald)
+            )
+            Text(
+                text = "Background Monitoring: $motionStatusMessage",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    SettingsMenuCard(
+        title = SettingsSection.ALERTS_AUDIO.title,
+        subtitle = alertsSummary,
+        badgeText = if (settings.pushNotificationsEnabled) "Active" else "Muted",
+        badgeColor = if (settings.pushNotificationsEnabled) TvLiveEmerald else TvTextSecondary,
+        icon = SettingsSection.ALERTS_AUDIO.icon,
+        iconTint = TvPrimary,
+        onClick = { onSelectSection(SettingsSection.ALERTS_AUDIO) },
+        modifier = Modifier.testTag(SettingsSection.ALERTS_AUDIO.testTag)
+    )
+
+    SettingsMenuCard(
+        title = SettingsSection.MOTION_DETECTION.title,
+        subtitle = motionSummary,
+        badgeText = settings.motionSensitivity.label,
+        badgeColor = when (settings.motionSensitivity) {
+            MotionSensitivity.LOW -> TvLiveEmerald
+            MotionSensitivity.MEDIUM -> TvPrimary
+            MotionSensitivity.HIGH -> TvWarningAmber
+        },
+        icon = SettingsSection.MOTION_DETECTION.icon,
+        iconTint = TvPrimary,
+        onClick = { onSelectSection(SettingsSection.MOTION_DETECTION) },
+        modifier = Modifier.testTag(SettingsSection.MOTION_DETECTION.testTag)
+    )
+
+    SettingsMenuCard(
+        title = SettingsSection.EMERGENCY_WHISTLE.title,
+        subtitle = whistleSummary,
+        badgeText = if (isWhistlePlaying) "Sounding" else if (settings.emergencyWhistleEnabled) "Armed" else "Off",
+        badgeColor = when {
+            isWhistlePlaying -> TvErrorCrimson
+            settings.emergencyWhistleEnabled -> TvWarningAmber
+            else -> TvTextSecondary
+        },
+        icon = SettingsSection.EMERGENCY_WHISTLE.icon,
+        iconTint = if (settings.emergencyWhistleEnabled || isWhistlePlaying) TvWarningAmber else TvTextSecondary,
+        onClick = { onSelectSection(SettingsSection.EMERGENCY_WHISTLE) },
+        modifier = Modifier.testTag(SettingsSection.EMERGENCY_WHISTLE.testTag)
+    )
+
+    SettingsMenuCard(
+        title = SettingsSection.CAMERA_LIGHT.title,
+        subtitle = lightSummary,
+        badgeText = "$totalChannels CH",
+        badgeColor = TvPrimary,
+        icon = SettingsSection.CAMERA_LIGHT.icon,
+        iconTint = TvWarningAmber,
+        onClick = { onSelectSection(SettingsSection.CAMERA_LIGHT) },
+        modifier = Modifier.testTag(SettingsSection.CAMERA_LIGHT.testTag)
+    )
+}
+
+@Composable
+private fun SettingsMenuCard(
+    title: String,
+    subtitle: String,
+    badgeText: String,
+    badgeColor: Color,
+    icon: ImageVector,
+    iconTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    DualSurface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        containerColor = TvSurface,
+        contentColor = TvTextPrimary,
+        focusedContainerColor = TvSurfaceVariant,
+        focusedContentColor = Color.White,
+        borderStroke = BorderStroke(1.dp, TvBorderSubtle),
+        focusedBorderStroke = BorderStroke(3.dp, Color.White)
+    ) { _, _ ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(iconTint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvTextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = badgeColor,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(badgeColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = TvTextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NotificationsSettingsCard(
+private fun AlertsAndAudioSettingsCard(
     settings: AppSettings,
     activeChannels: List<CameraChannel>,
     fallbackChannelCount: Int,
@@ -329,11 +569,6 @@ private fun NotificationsSettingsCard(
     onTogglePush: () -> Unit,
     onSetToastAlerts: (Boolean) -> Unit,
     onToggleMute: () -> Unit,
-    onSetDetectHuman: (Boolean) -> Unit,
-    onSetDetectAnimal: (Boolean) -> Unit,
-    onSetDetectVehicle: (Boolean) -> Unit,
-    onSetDetectGeneralMotion: (Boolean) -> Unit,
-    onSetMotionSensitivity: (MotionSensitivity) -> Unit,
     onCycleAlertCooldown: () -> Unit,
     onToggleMutedMotionChannel: (Int) -> Unit
 ) {
@@ -352,6 +587,7 @@ private fun NotificationsSettingsCard(
             "${settings.alertCooldownSeconds} sec"
         }
     }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -361,7 +597,7 @@ private fun NotificationsSettingsCard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Notifications & Smart Motion Detection",
+            text = "Alerts & Camera Audio",
             style = MaterialTheme.typography.titleMedium,
             color = TvPrimary
         )
@@ -374,7 +610,7 @@ private fun NotificationsSettingsCard(
             )
         }
 
-        SettingsToggleRow(
+        SettingsSwitchRow(
             title = "Push Notifications",
             subtitle = if (settings.pushNotificationsEnabled) {
                 "Enabled — high-priority alerts appear in system notifications"
@@ -387,7 +623,7 @@ private fun NotificationsSettingsCard(
             modifier = Modifier.testTag("push_notifications_toggle")
         )
 
-        SettingsToggleRow(
+        SettingsSwitchRow(
             title = "On-Screen Toast Alerts",
             subtitle = "Show floating Toast notifications on TV & mobile on detection",
             icon = Icons.Rounded.Tv,
@@ -396,7 +632,7 @@ private fun NotificationsSettingsCard(
             modifier = Modifier.testTag("toast_alerts_toggle")
         )
 
-        SettingsToggleRow(
+        SettingsSwitchRow(
             title = "Mute Camera Audio",
             subtitle = if (settings.isMuted) {
                 "Muted — live camera audio is silenced (adjust volume with TV/phone buttons)"
@@ -407,47 +643,6 @@ private fun NotificationsSettingsCard(
             checked = settings.isMuted,
             onToggle = onToggleMute,
             modifier = Modifier.testTag("settings_mute_toggle")
-        )
-
-        SettingsToggleRow(
-            title = "Human Detection (SMD)",
-            subtitle = "Notify when a person is detected by Dahua Smart Motion",
-            icon = Icons.Rounded.DirectionsWalk,
-            checked = settings.detectHuman,
-            onToggle = { onSetDetectHuman(!settings.detectHuman) },
-            modifier = Modifier.testTag("detect_human_toggle")
-        )
-
-        SettingsToggleRow(
-            title = "Animal Detection",
-            subtitle = "Notify when an animal enters the camera view",
-            icon = Icons.Rounded.Pets,
-            checked = settings.detectAnimal,
-            onToggle = { onSetDetectAnimal(!settings.detectAnimal) },
-            modifier = Modifier.testTag("detect_animal_toggle")
-        )
-
-        SettingsToggleRow(
-            title = "Motor / Vehicle Detection (SMD)",
-            subtitle = "Notify when a car, motorcycle, or vehicle is detected",
-            icon = Icons.Rounded.DirectionsCar,
-            checked = settings.detectVehicle,
-            onToggle = { onSetDetectVehicle(!settings.detectVehicle) },
-            modifier = Modifier.testTag("detect_vehicle_toggle")
-        )
-
-        MotionSensitivitySliderCard(
-            sensitivity = settings.motionSensitivity,
-            onSelectSensitivity = onSetMotionSensitivity
-        )
-
-        SettingsToggleRow(
-            title = "General Motion (Insects / Plants)",
-            subtitle = "Keep OFF to block flying insects & swaying trees; turn ON only if DVR lacks SMD AI",
-            icon = Icons.Rounded.Sensors,
-            checked = settings.detectGeneralMotion,
-            onToggle = { onSetDetectGeneralMotion(!settings.detectGeneralMotion) },
-            modifier = Modifier.testTag("detect_general_motion_toggle")
         )
 
         DualSurface(
@@ -527,175 +722,6 @@ private fun NotificationsSettingsCard(
                         modifier = Modifier.testTag("camera_alert_mute_$chNumber")
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    checked: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    DualSurface(
-        onClick = onToggle,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        containerColor = TvSurfaceElevated,
-        contentColor = TvTextPrimary,
-        focusedContainerColor = TvSurfaceVariant,
-        focusedContentColor = Color.White,
-        borderStroke = BorderStroke(1.dp, if (checked) TvPrimary.copy(alpha = 0.5f) else TvBorderSubtle),
-        focusedBorderStroke = BorderStroke(3.dp, Color.White)
-    ) { _, _ ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (checked) TvPrimary else TvTextSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TvTextSecondary
-                    )
-                }
-            }
-
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = TvBackground,
-                    checkedTrackColor = TvPrimary,
-                    uncheckedThumbColor = TvTextSecondary,
-                    uncheckedTrackColor = TvPrimaryContainer.copy(alpha = 0.4f)
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun MotionSensitivitySliderCard(
-    sensitivity: MotionSensitivity,
-    onSelectSensitivity: (MotionSensitivity) -> Unit
-) {
-    val accentColor = when (sensitivity) {
-        MotionSensitivity.LOW -> TvLiveEmerald
-        MotionSensitivity.MEDIUM -> TvPrimary
-        MotionSensitivity.HIGH -> TvWarningAmber
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(TvSurfaceElevated)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Speed,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Motion Detection Sensitivity",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TvTextPrimary
-                    )
-                    Text(
-                        text = sensitivity.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TvTextSecondary
-                    )
-                }
-            }
-
-            Text(
-                text = sensitivity.label,
-                style = MaterialTheme.typography.titleSmall,
-                color = accentColor,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accentColor.copy(alpha = 0.16f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-        }
-
-        Slider(
-            value = sensitivity.sliderIndex.toFloat(),
-            onValueChange = { value ->
-                val resolved = MotionSensitivity.fromSliderValue(value)
-                if (resolved != sensitivity) {
-                    onSelectSensitivity(resolved)
-                }
-            },
-            valueRange = 0f..2f,
-            steps = 1,
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = TvSurfaceVariant,
-                activeTickColor = TvBackground,
-                inactiveTickColor = TvTextSecondary
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("motion_sensitivity_slider")
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MotionSensitivity.entries.forEach { level ->
-                val selected = level == sensitivity
-                TvActionChip(
-                    label = level.label,
-                    selected = selected && level != MotionSensitivity.HIGH,
-                    highlightAmber = selected && level == MotionSensitivity.HIGH,
-                    onClick = { onSelectSensitivity(level) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("motion_sensitivity_${level.name.lowercase()}")
-                )
             }
         }
     }
